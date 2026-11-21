@@ -1573,6 +1573,7 @@ applyPrefs();
 placeSquares();
 const refit = () => requestAnimationFrame(fitBoard);
 new ResizeObserver(refit).observe($('scroll'));
+addEventListener('resize', refit); // i breda fönster syns inte #scroll som en egen ruta
 render();
 $('splash').classList.add('gone');
 setTimeout(() => $('splash').remove(), 300);
