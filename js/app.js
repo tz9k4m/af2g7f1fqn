@@ -27,7 +27,7 @@ const evalText = cp => fmtEval(cp).replace('.', ',').replace('-', '−');
 
 const S = {
   tab: 'home', game: null, plies: null, acc: null, sum: null, me: null, ply: 0, flipped: false, view: 'empty',
-  explainOpen: false, step: 'move', showBest: false, variation: null, retry: null, playing: null, cache: {},
+  explainOpen: false, step: 'move', star: false, notice: null, replay: null, sumOpen: false, variation: null, retry: null, cache: {},
 };
 let engine = null;
 const getEngine = () => (engine ||= new Engine());
@@ -305,11 +305,13 @@ function setBar(items) {
   const all = [...icons, ...main];
   all.forEach((it, k) => {
     const label = clean(it.label);
-    if (it.primary) {
+    if (it.star) {
+      h += `<button class="abtn star${it.on ? ' on' : ''}" data-b="${k}">${icon('best', 'cbadge')}<span>${esc(label)}</span></button>`;
+    } else if (it.primary) {
       const cls = ['gbtn', !icons.length ? 'full' : '', it.danger ? 'red' : '', label.length > 11 ? 'long' : ''].join(' ');
       h += `<button class="${cls}" data-b="${k}">${esc(label)}</button>`;
     } else {
-      h += `<button class="abtn${it.danger ? ' danger' : ''}${it.on ? ' on' : ''}" data-b="${k}"${it.disabled ? ' disabled' : ''}>${svgIcon(it.icon || iconFor(label))}<span>${esc(label)}</span></button>`;
+      h += `<button class="abtn${it.danger ? ' danger' : ''}${it.on ? ' on' : ''}${it.cls ? ' ' + it.cls : ''}" data-b="${k}"${it.disabled ? ' disabled' : ''}>${svgIcon(it.icon || iconFor(label))}<span>${esc(label)}</span></button>`;
     }
   });
   bar.innerHTML = h;
@@ -493,46 +495,53 @@ function explained(i) {
 
 function render(anim) {
   $('app').classList.toggle('v-home', S.tab === 'home');
+  if (S.tab !== 'coach') $('app').classList.remove('players');
   if (S.tab === 'home') return renderHome();
   if (S.tab !== 'review') return act() ? (drawTrain(anim), trainPanel()) : null;
-  const right = [{ icon: 'flip', label: 'Vänd brädet', fn: () => { S.flipped = !S.flipped; placeSquares(); render(); } }];
-  if (S.game && S.view !== 'summary') right.push({ icon: 'chart', label: 'Översikt', fn: () => { S.view = 'summary'; S.retry = null; S.variation = null; render(); } });
-  header('Partigranskning', { close: S.view === 'summary' && !S.retry && !S.variation, right: S.view === 'summary' ? [{ icon: 'search', label: 'Hämta parti', fn: openFetch }] : right });
+  header('Partigranskning', { right: [{ icon: 'flip', label: 'Vänd brädet', fn: () => { S.flipped = !S.flipped; placeSquares(); render(); } },
+    { icon: 'search', label: 'Hämta parti', fn: openFetch }] });
   if (S.retry) return renderRetry();
   if (S.variation) return renderVariation(anim);
   if (!S.game) {
     layout({ evalbar: false, strip: false });
-    draw(new Board());
+    draw(new Board(), { sound: false });
     return renderEmpty();
-  }
-  if (S.view === 'summary') {
-    layout({ board: false });
-    return renderSummary();
   }
   layout();
   const p = S.ply, i = p - 1;
   const info = p > 0 && S.plies ? S.plies[i] : null;
-  let board = S.game.boards[p], arrows = [], last = p > 0 ? S.game.moves[i] : null, badge = null, lastCls = info ? info.cls : null;
+  let board = S.game.boards[p], arrows = [], last = p > 0 ? S.game.moves[i] : null, badge = null, lastCls = info ? info.cls : null, tints = {};
   if (info) badge = { sq: S.game.moves[i].to, cls: info.cls };
-  if (info) {
-    const best = info.best && !info.best.eq(S.game.moves[i]) ? info.best : null;
-    if (S.showBest && best) {
-      board = S.game.boards[i];
-      arrows = [{ from: best.from, to: best.to, kind: 'best' }];
-      last = null; badge = null; anim = null;
-    } else if (S.explainOpen && S.step === 'best' && best) {
-      board = S.game.boards[i];
-      arrows = [{ from: best.from, to: best.to, kind: 'best' }];
-      last = null; badge = null; anim = null;
-    } else if (S.explainOpen && S.step === 'reply' && info.reply_pv.length) {
-      arrows = [{ from: info.reply_pv[0].from, to: info.reply_pv[0].to, kind: 'threat' }];
-    } else if (BAD.includes(info.cls) && best) {
-      arrows = [{ from: best.from, to: best.to, kind: 'best' }];
-    }
+  const best = bestAlt(i);
+  // Brädet visar alltid först draget som spelades. Det bättre draget visas bara när du ber om det (★ eller
+  // fliken Bättre drag), så att det aldrig ser ut som att två drag hänt på en gång.
+  if (info && S.star && best) {
+    board = S.game.boards[i].pushed(best);
+    last = best; lastCls = null; badge = { sq: best.to, cls: 'best' }; tints = { [best.to]: 'good' };
+    arrows = [{ from: best.from, to: best.to, kind: 'best' }];
+    if (anim !== 'star') anim = null;
+  } else if (info && S.explainOpen && S.step === 'best' && best) {
+    board = S.game.boards[i];
+    arrows = [{ from: best.from, to: best.to, kind: 'best' }];
+    last = null; badge = null; anim = null;
+  } else if (info && S.explainOpen && S.step === 'reply' && info.reply_pv.length) {
+    arrows = [{ from: info.reply_pv[0].from, to: info.reply_pv[0].to, kind: 'threat' }];
   }
-  draw(board, { last, lastCls, badge, arrows, anim });
-  setEval(S.plies ? (p > 0 ? S.plies[i].cp_after : S.plies[0]?.cp_before) : null);
+  if (anim === 'star') {
+    // Förhandsvisning: ställningen före draget först, sedan glider det bästa draget fram.
+    draw(S.game.boards[i], { sound: false });
+    requestAnimationFrame(() => draw(board, { last, badge, tints, arrows, anim: best, mine: isMine(i) }));
+  } else draw(board, { last, lastCls, badge, arrows, tints, anim, mine: i < 0 || isMine(i) });
+  setEval(S.plies ? (p > 0 ? (S.star && best ? info.cp_before : S.plies[i].cp_after) : S.plies[0]?.cp_before) : null);
   renderReview();
+}
+
+// Det bättre draget vid ply-index i, om det inte var draget som spelades (och inte bok eller tvingat).
+function bestAlt(i) {
+  if (i < 0 || !S.plies || !S.plies[i]) return null;
+  const info = S.plies[i];
+  if (!info.best || info.best.eq(S.game.moves[i]) || info.cls === 'book' || info.cls === 'forced' || !S.game.boards[i].isLegal(info.best)) return null;
+  return info.best;
 }
 
 function renderEmpty() {
@@ -557,8 +566,7 @@ function stripHtml() {
 function setStrip(html, onPick) {
   const st = $('strip');
   const keep = st.scrollLeft;
-  st.innerHTML = html;
-  st.scrollLeft = keep;
+  if (st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; st.scrollLeft = keep; }
   const cur = st.querySelector('.cur');
   if (cur) {
     const left = cur.offsetLeft - st.clientWidth / 2 + cur.offsetWidth / 2;
@@ -569,7 +577,7 @@ function setStrip(html, onPick) {
 
 function sectionsHtml(sections) {
   return sections.map(([title, items, kind]) => {
-    const color = kind === 'threat' ? '#fa412d' : kind === 'best' ? '#81b64c' : kind === 'warn' ? '#ffa459' : '#a7a6a2';
+    const color = kind === 'threat' ? 'var(--danger)' : kind === 'best' ? 'var(--accent)' : kind === 'warn' ? 'var(--c-mistake)' : 'var(--muted)';
     const ps = items.map(t => {
       const sub = t.startsWith('  ');
       const step = sub && /^ {2}\d+\./.test(t);
@@ -584,17 +592,22 @@ function renderReview() {
   setStrip(stripHtml(), k => go(k));
   let panel = '';
   const info = p > 0 ? S.plies[i] : null;
-  const best = info && info.best && !info.best.eq(S.game.moves[i]) ? info.best : null;
-  if (!info) {
-    setCoach(bubbleHtml('Partiet börjar', 'Tryck på Nästa eller svep på brädet för att gå igenom dragen. Nästa fel hoppar till ditt nästa misstag.'));
-  } else if (S.showBest && best) {
+  const best = bestAlt(i);
+  if (S.notice) {
+    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">${esc(S.notice[0])}</span>`, esc(S.notice[1]), null, 'good'));
+  } else if (!info) {
+    setCoach(bubbleHtml('Partiet börjar', 'Tryck Nästa eller svep på brädet för att stega. Nästa misstag spelar fram partiet till ditt nästa misstag.'));
+  } else if (S.star && best) {
     const b = S.game.boards[i];
     const txt = esc(describeMove(b, best));
-    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class=\"t\">${esc(fig(b.san(best)))} var bäst</span>`, txt.charAt(0).toUpperCase() + txt.slice(1) + '.', info.cp_before));
+    const after = b.pushed(best);
+    const why = `${txt.charAt(0).toUpperCase() + txt.slice(1)}${after.isCheckmate() ? '. Det är matt' : ''}. `
+      + `Värdering före draget ${evalText(info.cp_before)}, efter ${esc(fig(S.game.sans[i]))} ${evalText(info.cp_after)}.`;
+    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">Bättre var ${esc(fig(b.san(best)))}</span>`, why, info.cp_before, 'good'));
   } else {
     const b = S.game.boards[i], mv = S.game.moves[i];
     const what = info.cls === 'book' && info.last_book ? 'sista bokdraget' : CLASS_SV[info.cls][0];
-    const head = `${icon(info.cls, 'cbadge')}<span class=\"t\">${esc(fig(S.game.sans[i]))} är ${what}</span>`;
+    const head = `${icon(info.cls, 'cbadge')}<span class="t">${esc(fig(S.game.sans[i]))} är ${what}</span>`;
     setCoach(bubbleHtml(head, esc(shortLine(b, mv, info, S.me)), info.cp_after));
   }
   if (info && S.explainOpen) {
@@ -605,51 +618,145 @@ function renderReview() {
     panel += `<div class="pad"><div class="explain"><p>${esc(d.coach)}</p><div class="steps">`
       + `<button data-step="move" class="${S.step === 'move' ? 'on' : ''}">1 · ${mover}</button>`
       + (groups.reply.length ? `<button data-step="reply" class="${S.step === 'reply' ? 'on' : ''}">2 · Svaret</button>` : '')
-      + (groups.best.length ? `<button data-step="best" class="${S.step === 'best' ? 'on' : ''}">3 · Bättre</button>` : '')
+      + (groups.best.length ? `<button data-step="best" class="${S.step === 'best' ? 'on' : ''}">3 · Bättre drag</button>` : '')
       + '</div>' + sectionsHtml(groups[S.step]);
-    if (S.step === 'reply' && d.reply_pv.length > 1) panel += '<div class="actions"><button class="btn" id="a-line" data-line="reply">▶ Spela upp svaret på brädet</button></div>';
-    if (S.step === 'best' && d.best_pv.length > 1) panel += '<div class="actions"><button class="btn go" id="a-line" data-line="best">▶ Spela upp det bättre draget</button></div>';
+    if (S.step === 'reply' && d.reply_pv.length > 1) panel += `<div class="actions"><button class="btn" id="a-line" data-line="reply">${svgIcon('play')}Spela upp svaret</button></div>`;
+    if (S.step === 'best' && d.best_pv.length > 1) panel += `<div class="actions"><button class="btn go" id="a-line" data-line="best">${svgIcon('play')}Spela upp det bättre draget</button></div>`;
     panel += '</div></div>';
   }
+  panel += summaryHtml();
   const el = $('panel');
   el.innerHTML = panel;
   const line = $('a-line');
   if (line) line.onclick = () => playLine(line.dataset.line);
-  el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => { S.step = b.dataset.step; render(); }; });
+  el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => { S.step = b.dataset.step; S.star = false; render(); }; });
+  bindSummary(el);
 
   const canRetry = info && isMine(i) && BAD.includes(info.cls) && info.best;
-  setBar([
-    canRetry ? { label: 'Gör om', icon: 'retry', fn: startRetry } : { label: 'Översikt', icon: 'chart', fn: () => { S.view = 'summary'; render(); } },
+  const items = [
     { label: 'Förklara', icon: 'eye', on: S.explainOpen, disabled: !info, fn: () => {
-      S.explainOpen = !S.explainOpen; S.step = 'move'; S.showBest = false; render();
+      stopReplay();
+      S.explainOpen = !S.explainOpen; S.step = 'move'; S.star = false; render();
       if (S.explainOpen) $('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     } },
-    { label: 'Bäst', icon: 'star', on: S.showBest, disabled: !best, fn: () => { S.showBest = !S.showBest; S.explainOpen = false; render(); } },
-    { label: 'Nästa fel', icon: 'bolt', fn: nextMistake },
-    p >= n() ? { label: 'Översikt', primary: true, fn: () => { S.view = 'summary'; render(); } } : { label: 'Nästa', primary: true, fn: () => go(S.ply + 1) },
-  ]);
+  ];
+  if (canRetry) items.push({ label: 'Gör om', icon: 'retry', fn: () => { stopReplay(); startRetry(); } });
+  items.push({ label: S.replay ? 'Hoppa dit' : 'Nästa misstag', icon: S.replay ? 'skip' : 'bolt', cls: S.replay ? 'replaying' : '', fn: nextMistake });
+  if (best && !S.replay) items.push({ label: 'Bästa draget', star: true, on: S.star, fn: toggleStar });
+  items.push(p >= n() ? { label: 'Från början', primary: true, fn: () => go(0, false) } : { label: 'Nästa', primary: true, fn: () => go(S.ply + 1) });
+  setBar(items);
 }
 
-function go(p, animate = true) {
-  stopPlay();
+function go(p, animate = true, { auto = false } = {}) {
+  if (!auto) stopReplay();
   p = Math.max(0, Math.min(n(), p));
   const anim = animate && p === S.ply + 1 ? S.game.moves[p - 1] : null;
-  if (p !== S.ply) { S.explainOpen = false; S.step = 'move'; S.showBest = false; }
+  if (p !== S.ply) { S.explainOpen = false; S.step = 'move'; S.star = false; S.notice = null; }
   S.ply = p;
-  if (S.view !== 'review' && S.game && S.plies) S.view = 'review';
   render(anim);
 }
 
-function nextMistake() {
-  if (!S.plies) return;
-  const mine = S.plies.map((p, i) => i).filter(i => isMine(i) && BIG_MISTAKES.includes(S.plies[i].cls));
-  if (!mine.length) return toast('Inga misstag eller blunders i det här partiet. Snyggt!');
-  const next = mine.find(i => i + 1 > S.ply) ?? mine[0];
-  S.view = 'review';
-  go(next + 1, false);
+// ★ Bästa draget: visar det bättre draget på brädet (animerat från ställningen före). Ett nytt tryck går tillbaka.
+function toggleStar() {
+  stopReplay();
+  S.star = !S.star;
+  S.explainOpen = false;
+  render(S.star ? 'star' : null);
 }
 
-function stopPlay() { if (S.playing) { clearInterval(S.playing); S.playing = null; } }
+// ---- Nästa misstag: spelar fram partiet till ditt nästa misstag ----------------------
+// Dragen spelas upp ett i taget (tempot väljs i Inställningar), de sista tre lite långsammare, och hela
+// uppspelningen tar högst cirka sju sekunder. Ett tryck på brädet, pilarna eller en knapp avbryter; ett andra
+// tryck på knappen hoppar direkt dit. Finns inga fler misstag visas det i stället för att hoppa tillbaka.
+const REPLAY_MAX_MS = 7000, SLOW_FACTOR = 1.5;
+
+function nextMistake() {
+  if (!S.plies) return;
+  if (S.replay) { const t = S.replay.target; stopReplay(); go(t, false); return; }
+  const mine = S.plies.map((p, i) => i).filter(i => isMine(i) && BIG_MISTAKES.includes(S.plies[i].cls));
+  const next = mine.find(i => i + 1 > S.ply);
+  if (next === undefined) {
+    S.star = false; S.explainOpen = false;
+    S.notice = mine.length ? ['Inga fler misstag', 'Det var det sista misstaget i partiet. Bra jobbat med genomgången!']
+      : ['Inga misstag', 'Inga misstag eller blunders i det här partiet. Snyggt!'];
+    sound.play('notify');
+    render();
+    return;
+  }
+  startReplay(next + 1);
+}
+
+function startReplay(target) {
+  stopReplay();
+  const steps = target - S.ply;
+  if (steps <= 1) return go(target);
+  const base = SPEEDS[prefs().replay] || SPEEDS.normal;
+  const slow = Math.min(3, steps);
+  // Tempo: varje drag får base ms, de sista tre base * 1,5, men allt ska rymmas inom REPLAY_MAX_MS.
+  let fast = base;
+  const total = (steps - slow) * base + slow * base * SLOW_FACTOR;
+  if (total > REPLAY_MAX_MS) fast = Math.max(90, (REPLAY_MAX_MS - slow * base * SLOW_FACTOR) / Math.max(1, steps - slow));
+  S.replay = { target, fast, slowMs: base * SLOW_FACTOR, timer: null };
+  S.explainOpen = false; S.star = false; S.notice = null;
+  replayStep();
+}
+
+function replayStep() {
+  const r = S.replay;
+  if (!r) return;
+  go(S.ply + 1, true, { auto: true });
+  if (S.ply >= r.target) { S.replay = null; render(); return; }
+  const left = r.target - S.ply;
+  r.timer = setTimeout(replayStep, left <= 3 ? r.slowMs : r.fast);
+}
+
+function stopReplay() {
+  if (!S.replay) return;
+  clearTimeout(S.replay.timer);
+  S.replay = null;
+  if (S.tab === 'review') renderReview();
+}
+function stopPlay() { stopReplay(); }
+
+// ---- Sammanfattningen: kompakt kort under brädet som aldrig flyttar dig i partiet ----
+
+function summaryHtml() {
+  if (!S.sum || !S.game) return '';
+  const s = S.sum, h = S.game.headers;
+  const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart')) + (S.me === c ? ' (du)' : '');
+  const chips = c => ['blunder', 'mistake', 'miss', 'inaccuracy'].filter(k => s.counts[c][k]).map(k => `<span class="chipc">${icon(k)}${s.counts[c][k]}</span>`).join('') || `<span class="chipc">${icon('best')}0</span>`;
+  let t = `<div class="sumcard${S.sumOpen ? ' open' : ''}"><button class="sumrow" id="sum-toggle" aria-expanded="${!!S.sumOpen}">`
+    + `<span class="side"><span class="acc w">${S.acc.true?.toFixed(1) ?? '–'}</span><span class="nm">${name(true)}</span></span>`
+    + `<span class="mid">${svgIcon('chev')}<span>${S.sumOpen ? 'Dölj' : 'Översikt'}</span></span>`
+    + `<span class="side r"><span class="nm">${name(false)}</span><span class="acc b">${S.acc.false?.toFixed(1) ?? '–'}</span></span></button>`
+    + `<div class="sumchips"><span class="half">${chips(true)}</span><span class="half">${chips(false)}</span></div>`;
+  if (S.sumOpen) {
+    t += `<div class="sumdetail">${graphSvg()}<p class="note" style="margin:0 0 8px">${esc(s.line.replace(' Tryck Starta granskning så går vi igenom partiet.', ''))}</p>`;
+    for (const cls of ORDER) {
+      t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
+        + `<div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.false[cls] || 0}</div></div>`;
+    }
+    t += '<div class="sline"></div>';
+    t += `<div class="srow"><div>Partirating</div><div class="c">${s.ratings.true ?? '–'}</div><div></div><div class="c">${s.ratings.false ?? '–'}</div></div>`;
+    for (const [k, label] of PHASES) {
+      const g = c => (s.phases[c][k] ? `<span class="grade" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:var(--faint)">–</span>');
+      t += `<div class="srow"><div>${label}</div><div class="c">${g(true)}</div><div></div><div class="c">${g(false)}</div></div>`;
+    }
+    if (s.skills.length) {
+      t += '<div class="sline"></div>' + `<div class="note">Färdighetspoäng: +${s.skills.length}</div><div class="skills">`
+        + s.skills.map(([, k]) => `<span class="skill" title="${esc(SKILLS[k][1])}">${SKILLS[k][0]}</span>`).join('') + '</div>';
+    }
+    t += '<p class="note">Partiratingen är en uppskattning utifrån precisionen i just det här partiet. Tryck i grafen för att hoppa dit.</p></div>';
+  }
+  return t + '</div>';
+}
+
+function bindSummary(el) {
+  const tg = el.querySelector('#sum-toggle');
+  if (tg) tg.onclick = () => { S.sumOpen = !S.sumOpen; renderReview(); if (S.sumOpen) el.querySelector('.sumcard').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+  const gr = el.querySelector('#graph');
+  if (gr) gr.onclick = e => { const r = e.currentTarget.getBoundingClientRect(); go(Math.round((e.clientX - r.left) / r.width * n()), false); };
+}
 
 // ---- Varianter -------------------------------------------------------------------
 
@@ -783,6 +890,7 @@ function squareAt(e) {
   return FLIP ? (y * 8 + 7 - x) : ((7 - y) * 8 + x);
 }
 boardEl.addEventListener('pointerdown', e => {
+  if (S.replay) { stopReplay(); touch = null; return; } // ett tryck på brädet avbryter uppspelningen
   touch = { x: e.clientX, y: e.clientY, sq: squareAt(e), drag: null };
   const r = S.retry;
   if (S.tab !== 'review') {
@@ -859,45 +967,6 @@ function graphSvg() {
   });
   return `<svg class="graph" id="graph" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <polygon points="0,${h} ${line} ${w},${h}" fill="#fff"/><line x1="0" y1="${h / 2}" x2="${w}" y2="${h / 2}" stroke="#8b8987" stroke-width="1.2"/>${dots}</svg>`;
-}
-
-function renderSummary() {
-  const s = S.sum, h = S.game.headers;
-  setCoach(bubbleHtml(null, esc(s.line)));
-  const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart'));
-  const res = h.Result || '*';
-  const won = c => (c ? res === '1-0' : res === '0-1');
-  let t = `<div class="sum">${graphSvg()}`;
-  t += `<div class="srow players"><div>Spelare</div>${[true, false].map(c => `<div class="who"><span class="nm">${name(c)}${S.me === c ? ' (du)' : ''}</span>`
-    + `<div class="pic${won(c) ? ' win' : ''}"><img src="${pieceCode(c ? 'wK' : 'bK')}" alt=""></div></div>`).join('')}</div>`;
-  t += `<div class="srow boxes"><div>Precision</div><div class="box w">${S.acc.true?.toFixed(1) ?? '–'}</div><div class="box b">${S.acc.false?.toFixed(1) ?? '–'}</div></div>`;
-  t += '<div class="sline"></div>';
-  for (const cls of ORDER) {
-    const c = CLASS_COLOR[cls];
-    t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${c}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
-      + `<div class="c" style="color:${c}">${s.counts.false[cls] || 0}</div></div>`;
-  }
-  t += '<div class="sline"></div>';
-  t += `<div class="srow boxes"><div>Partirating</div><div class="box w">${s.ratings.true ?? '–'}</div><div class="box b">${s.ratings.false ?? '–'}</div></div>`;
-  t += '<div class="sline"></div>';
-  for (const [k, label] of PHASES) {
-    const g = c => (s.phases[c][k] ? `<span class="grade" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:#6b6966">–</span>');
-    t += `<div class="srow phase"><div>${label}</div><div class="c">${g(true)}</div><div class="c">${g(false)}</div></div>`;
-  }
-  if (s.skills.length) {
-    t += '<div class="sline"></div>'
-      + `<div class="note">Färdighetspoäng: ⭐ +${s.skills.length}</div><div class="skills">`
-      + s.skills.map(([, k]) => `<span class="skill" title="${esc(SKILLS[k][1])}">⭐ ${SKILLS[k][0]}</span>`).join('') + '</div>';
-  }
-  t += '<p class="note">Partiratingen är en uppskattning utifrån precisionen i just det här partiet.</p></div>';
-  $('panel').innerHTML = t;
-  $('scroll').scrollTop = 0;
-  setBar([{ label: 'Starta granskning', primary: true, fn: () => { S.view = 'review'; go(S.ply > 0 ? S.ply : 1); } }]);
-  $('graph').onclick = e => {
-    const r = e.currentTarget.getBoundingClientRect();
-    S.view = 'review';
-    go(Math.round((e.clientX - r.left) / r.width * n()), false);
-  };
 }
 
 // ---- Hämta och analysera ---------------------------------------------------------
@@ -1096,7 +1165,7 @@ async function analyse(pgn, quiet = false) {
   const me = mine.includes(w) ? true : mine.includes(b) ? false : known.includes(w) ? true : known.includes(b) ? false : null;
   overlay(null);
   Object.assign(S, { game, plies, acc, me, sum: summarize(game, plies, acc, me), ply: 0, flipped: me === false,
-    view: 'summary', explainOpen: false, step: 'move', showBest: false, variation: null, retry: null, cache: {} });
+    explainOpen: false, step: 'move', star: false, notice: null, replay: null, variation: null, retry: null, cache: {} });
   store.set('last', pgn);
   if (me !== null) { recordGame(game, plies, acc, me, S.sum); collectMistakes(game, plies, me); }
   placeSquares();
@@ -1399,7 +1468,6 @@ function goBack() {
   if (S.tab === 'review') {
     if (S.retry) { S.retry = null; return render(); }
     if (S.variation) { S.variation = null; return render(); }
-    if (S.game && S.view !== 'summary') { S.view = 'summary'; return render(); }
   }
   S.hub = S.tab === 'train' ? 'train' : 'start';
   openTab('home');
