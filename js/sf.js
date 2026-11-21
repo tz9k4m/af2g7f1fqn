@@ -29,7 +29,8 @@ export class Engine {
   }
   // Allmän sökning. multipv: antal varianter. elo: spela med begränsad styrka (UCI_LimitStrength).
   // Returnerar {lines: [{score (från vit), pv}], best: uci}.
-  search(fen, { ms = 250, multipv = 2, elo = null } = {}) {
+  // depth: sök till ett visst djup i stället för en viss tid. searchmoves: bara de här dragen (uci).
+  search(fen, { ms = 250, multipv = 2, elo = null, depth = null, searchmoves = null } = {}) {
     const job = async () => {
       await this.ready;
       const white = fen.split(' ')[1] === 'w';
@@ -37,7 +38,8 @@ export class Engine {
       if (multipv !== 2) this.send(`setoption name MultiPV value ${multipv}`);
       if (elo) { this.send('setoption name UCI_LimitStrength value true'); this.send(`setoption name UCI_Elo value ${elo}`); }
       this.send('position fen ' + fen);
-      const done = await this._until(`go movetime ${ms}`, 'bestmove', line => {
+      const go = (depth ? `go depth ${depth}` : `go movetime ${Math.max(10, Math.round(ms))}`) + (searchmoves && searchmoves.length ? ' searchmoves ' + searchmoves.join(' ') : '');
+      const done = await this._until(go, 'bestmove', line => {
         if (!line.startsWith('info') || !line.includes(' pv ') || / (lower|upper)bound/.test(line)) return;
         const k = +(line.match(/ multipv (\d+)/) || [0, 1])[1];
         const cp = line.match(/ score cp (-?\d+)/), mate = line.match(/ score mate (-?\d+)/);

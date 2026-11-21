@@ -1,19 +1,27 @@
-// Spela med coach: ett parti mot Stockfish på vald nivå, där coachen kommenterar dragen direkt,
-// stoppar dig vid blunders så att du kan försöka igen, och lämnar över partiet till genomgången efteråt.
-// Samma regler och repliker som coach_play.py i datorappen.
+// Spela med coach: ett parti mot coachen på vald nivå. Snabbt och tyst som standard: inga kommentarer, ingen
+// analys medan du spelar (partiet analyseras i bakgrunden när det är slut). Kommentarer, stopp vid blundrar,
+// tempo, klocka, egna nivåer och adaptiv nivå väljs före partiet och sparas till nästa gång.
+// Coachen spelar med en mänsklig modell (coach_strength.js, samma som datorversionen) upp till 2200 och med
+// Stockfish begränsade styrka över det.
 import { Board, Move, PAWN } from './pc.js';
 import { INDEF, VALUE, hanging, isDevelopment, sqn, maxBy, newCenter } from './analysis.js';
 import { CLASS_SV, PIECE_WORDS, materialAfter, moveText, tradeText } from './coach.js';
 import { winPct, openingBook, MATE } from './engine.js';
 import { Trainer } from './train.js';
-import { today } from './store.js';
+import { store, today } from './store.js';
 import * as lines from './coach_lines.js';
 import { icon, fig } from './marks.js';
-import { pieceCode } from './prefs.js';
+import { pieceCode, pieceUrl } from './prefs.js';
+import * as strength from './coach_strength.js';
 
-export const LEVELS = [[100, 'Nybörjare på schack'], [400, 'Nybörjare'], [600, 'Nybörjare'], [900, 'Medelsvår'], [1200, 'Medelsvår II'],
-  [1600, 'Avancerad'], [2000, 'Expert'], [2400, 'Mästare'], [2800, 'Stormästare'], [3200, 'Maximalt']];
+// Snabbval: [Elo, namn]. Allt däremellan går att välja exakt med reglaget.
+export const PRESETS = [[250, 'Helt ny'], [450, 'Nybörjare'], [650, 'Nybörjare II'], [800, 'Hobby'], [1000, 'Medel'], [1200, 'Medel II'],
+  [1500, 'Avancerad'], [1800, 'Stark'], [2200, 'Expert'], [2600, 'Mästare'], [3200, 'Maximal']];
+export const TIME_CONTROLS = [['none', 'Ingen klocka'], ['1+0', '1 min'], ['3+0', '3 min'], ['5+3', '5 | 3'], ['10+0', '10 min']];
+const DEFAULT_PREFS = { elo: null, color: 'r', tc: 'none', comments: 'off', stop: false, tempo: 'fast', adaptive: false, think: null, sloppy: 0, book: null };
+const BAD = ['inaccuracy', 'mistake', 'blunder', 'miss'];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clampElo = e => Math.max(100, Math.min(3200, Math.round(e / 25) * 25));
 
 function classify(loss, isBest, inBook) {
   if (inBook && loss < 5) return 'book';
@@ -22,104 +30,166 @@ function classify(loss, isBest, inBook) {
   return 'blunder';
 }
 
-// Hur ofta och hur mycket coachen spelar sämre än bästa draget, för nivåer under Stockfish lägsta (1320).
-function weakness(elo) {
-  const t = Math.min(1, Math.max(0, (1320 - elo) / 1220));
-  return [40 + 420 * t, 0.02 + 0.33 * t]; // temperatur i centibönder, chans för helt slumpat drag
+function fmtClock(ms) {
+  ms = Math.max(0, ms);
+  if (ms < 10000) return `0:0${Math.floor(ms / 1000)},${Math.floor(ms / 100) % 10}`;
+  const s = Math.ceil(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// Ett litet bräde som bild (ställning, draget markerat, märke) för sammanfattningen.
+export function miniBoard(board, move, cls, flipped) {
+  const xy = s => (flipped ? [7 - (s & 7), s >> 3] : [s & 7, 7 - (s >> 3)]);
+  let h = `<div class="mini">`;
+  for (const s of [move.from, move.to]) { const [x, y] = xy(s); h += `<i class="mk" style="left:${x * 12.5}%;top:${y * 12.5}%"></i>`; }
+  const sq = board.squares();
+  for (let s = 0; s < 64; s++) if (sq[s]) { const [x, y] = xy(s); h += `<img src="${pieceUrl(sq[s].type, sq[s].color)}" style="left:${x * 12.5}%;top:${y * 12.5}%" alt="">`; }
+  const [x, y] = xy(move.to);
+  return h + `<span style="position:absolute;left:${(x + 1) * 12.5}%;top:${y * 12.5}%">${icon(cls)}</span></div>`;
 }
 
 export class Coach extends Trainer {
   constructor(host, data) {
     super(host, data);
     this.cg = null;
-    this.msgs = [];
-    this.msgId = 0;
     this.result = null;
-    this.choice = 1;
+    this.viewK = null;
+    this.prefs = { ...DEFAULT_PREFS, ...store.get('coach_prefs', {}) };
+    this.levels = store.get('coach_levels', []);
+    this.moreOpen = false;
+    this.calibrated = strength.loadCalibration();
   }
 
-  // ---------- pratbubblor ----------
-  setBubble(head, body = '', tone = null) {
-    if (!this.msgs) return super.setBubble(head, body, tone);
-    this.msgs = [{ id: ++this.msgId, head, body, tone }];
-    this.host.panel();
+  // ---------- inställningar ----------
+  savePrefs() { store.set('coach_prefs', this.prefs); }
+  myRating() { return this.host.myRating() || 500; }
+  elo() { return clampElo(this.prefs.elo ?? this.myRating()); }
+  eloDesc(elo) {
+    const p = PRESETS.reduce((a, b) => (Math.abs(b[0] - elo) < Math.abs(a[0] - elo) ? b : a));
+    const how = elo <= strength.HUMAN_MAX ? 'Spelar som en människa: missar ibland hot och gör egna misstag.' : 'Stockfish med begränsad styrka.';
+    const r = store.get('coach_results', {})[elo];
+    const res = r ? ` Mot den här nivån: ${r.w} vinster, ${r.d} remier, ${r.l} förluster.` : '';
+    return `Ungefär ${p[1].toLowerCase()}. ${how}${res}`;
   }
-  say(text) {
+
+  // ---------- notiser vid brädet (i stället för pratbubblor) ----------
+  // important: visas även med Kommentarer = Bara viktiga. force: visas alltid (ledtrådar, stopp).
+  say(text, { important = false, force = false, tone = '', ms = null, head = null } = {}) {
     if (!text || !this.cg) return;
-    const names = ['Det här kallas', 'Nu blir det'];
-    const last = this.msgs[this.msgs.length - 1];
-    // Flera öppningsnamn i rad är bara brus: ersätt det förra i stället för att visa båda.
-    if (last && names.some(n => text.startsWith(n)) && names.some(n => (last.body || '').startsWith(n))) this.msgs.pop();
-    this.msgs.push({ id: ++this.msgId, head: null, body: text, tone: null });
-    this.msgs = this.msgs.slice(-2);
-    this.host.panel();
+    const c = this.prefs.comments;
+    if (!force && (c === 'off' || (c === 'important' && !important))) return;
+    this.host.notice(text, { tone, ms, head });
   }
-  clearMsgs() { this.msgs = []; }
 
   // ---------- start ----------
-  myRating() { return this.host.myRating() || 500; }
-
   start_coach() {
+    this.stopGameClock();
     this.cg = null;
     this.result = null;
+    this.viewK = null;
     this.host.overlay(null);
-    const r = this.myRating();
-    this.choices = [
-      [`Hobby (≈${Math.max(100, r - 250)})`, 'Ett enklare parti så att du kan fokusera på att lära dig', Math.max(100, r - 250)],
-      [`Balanserad (≈${r})`, 'En jämn match att spela medan du lär dig', r],
-      [`Utmanande (≈${r + 300})`, 'Ett svårare parti som sporrar dig att lära dig nya saker', r + 300],
-    ].concat(LEVELS.map(([elo, name]) => [`${name} (${elo})`, null, elo]));
-    this.host.players(null);
-    this.setBubble('Välkommen!', 'Vi spelar ett parti så lär jag dig strategi på vägen. Välj nivå och färg när du är redo.');
-    this.write([['Så fungerar det', 'h'],
-      ['Jag kommenterar dragen medan vi spelar och visar direkt om ditt drag var bra eller dåligt.', 'li'],
-      ['Gör du en blunder stoppar jag och visar varför. Då kan du försöka igen eller fortsätta.', 'li'],
-      ['💡 Tips ger en ledtråd i tre steg, ↶ Ångra tar tillbaka ett drag.', 'li'],
-      ['Efter partiet kan du gå igenom det i Partigranskning.', 'li'],
-      [`Hobby, Balanserad och Utmanande utgår från din rating (${r}).`, 'muted']]);
-    this.colorPick ??= 'r';
-    this.setActions([]);
+    this.host.notice(null);
+    this.setBubble('Spela med coach', 'Välj nivå och färg. Allt du väljer sparas, så nästa parti startar med ett tryck.');
+    this.setActions([['Spela', () => this.coachNew(), 'primary']]);
   }
 
-  coachNew(color) {
-    const elo = this.choices[this.choice][2];
+  coachNew(color = null) {
+    const P = this.prefs;
+    if (color === null) color = P.color === 'w' ? true : P.color === 'b' ? false : Math.random() < 0.5;
+    const elo = this.elo();
     this.result = null;
     this.host.overlay(null);
+    this.host.notice(null);
     this.token++;
-    this.cg = { elo, user: color, classes: {}, opening: '', pre: null, last_cp: null, last_post: null, over: false, hints: 0,
-      hint_level: 0, hinted: null, history: [new Board()] };
+    this.paused = false;
+    const tc = P.tc !== 'none' ? P.tc.split('+').map(Number) : null;
+    this.cg = {
+      elo, user: color, think: P.think ?? strength.autoThink(elo), book: P.book ?? strength.autoBook(elo), sloppy: +P.sloppy || 0,
+      classes: {}, opening: '', pre: null, last_cp: null, last_post: null, over: false, hints: 0, hint_level: 0, hinted: null,
+      history: [new Board()], analyse: P.comments !== 'off' || P.stop, thinking: false,
+      clock: tc ? { t: { true: tc[0] * 60000, false: tc[0] * 60000 }, inc: (tc[1] || 0) * 1000, running: null, since: 0, warned: false } : null,
+    };
+    this.viewK = null; this.seen = 0;
     this.userColor = color;
     this.setBoard(new Board());
-    this.host.players({ coach: `Coach (${elo})`, you: this.host.myName() || 'Du', youWhite: color });
-    this.clearMsgs();
+    this.host.sound('game-start');
     this.gameActions();
-    this.rows = [];
-    this.say('Vi spelar och går igenom de viktigaste ögonblicken när vi är klara.');
     this.onMove = m => this.coachUserMove(m);
+    this.startTicker();
     this.nextTurn();
   }
+  rematch() { this.coachNew(this.cg ? !this.cg.user : null); }
   gameActions() {
-    this.setActions([['Ge upp', () => this.coachResign()], ['Tips', () => this.coachHint()], ['Ångra', () => this.coachTakeback()]]);
+    this.setActions([['Ge upp', () => this.coachResign()], ['Tips', () => this.coachHint()], ['Ta tillbaka', () => this.coachTakeback()]]);
   }
 
-  // Sätter ställningen och sparar den i partiets historik.
   play(move) {
+    const mover = this.board.turn;
     this.push(move);
     this.cg.history.push(this.board);
+    this.clockAfterMove(mover);
   }
   gameOver() {
     const b = this.board;
     if (b.isGameOver() || b.c.isDrawByFiftyMoves()) return true;
     const epd = b.epd();
-    return this.cg.history.filter(x => x.epd() === epd).length >= 3; // upprepning
+    return this.cg.history.filter(x => x.epd() === epd).length >= 3;
   }
 
-  // Värdering för dig och bästa varianten, med full styrka.
   async evalFor(board, ms = 300) {
     const r = await this.host.search(board.fen(), { ms });
     const top = r.lines[0];
     const cp = top ? top.score : 0;
     return { cp: this.userColor ? cp : -cp, pv: top ? top.pv.map(Move.fromUci) : [] };
+  }
+
+  // ---------- klocka ----------
+  clockAfterMove(mover) {
+    const c = this.cg && this.cg.clock;
+    if (!c || this.cg.over) return;
+    const now = Date.now();
+    if (c.running === mover) { c.t[mover] -= now - c.since; c.t[mover] += c.inc; }
+    // Klockan startar när vit gjort sitt första drag.
+    c.running = !mover; c.since = now;
+  }
+  clockLeft(color) {
+    const c = this.cg.clock;
+    return c.t[color] - (c.running === color && !this.paused ? Date.now() - c.since : 0);
+  }
+  startTicker() {
+    clearInterval(this.ticker);
+    this.ticker = setInterval(() => this.tick(), 200);
+  }
+  stopGameClock() { clearInterval(this.ticker); this.ticker = null; }
+  tick() {
+    const cg = this.cg;
+    if (!cg) return this.stopGameClock();
+    if (!cg.over && cg.clock && cg.clock.running !== null && !this.paused) {
+      const side = cg.clock.running, left = this.clockLeft(side);
+      if (left <= 0) { cg.clock.t[side] = 0; cg.clock.running = null; return this.finish({ timeout: side }); }
+      if (side === cg.user && left < 10000 && !cg.clock.warned) { cg.clock.warned = true; this.host.sound('tenseconds'); }
+    }
+    for (const [id, color] of [['clk-top', !this.userColor], ['clk-bot', this.userColor]]) {
+      const el = document.getElementById(id);
+      if (!el || !cg.clock) continue;
+      const left = this.clockLeft(color);
+      el.textContent = fmtClock(left);
+      el.classList.toggle('on', cg.clock.running === color);
+      el.classList.toggle('low', left < 20000);
+    }
+    if (cg.over) this.stopGameClock();
+  }
+  // Appen lämnar coachfliken: klockan pausas tills du kommer tillbaka.
+  pause() {
+    const c = this.cg && this.cg.clock;
+    if (c && c.running !== null && !this.paused) { c.t[c.running] -= Date.now() - c.since; this.paused = true; }
+    this.stopGameClock();
+  }
+  resume() {
+    const c = this.cg && this.cg.clock;
+    if (this.paused && c) c.since = Date.now();
+    this.paused = false;
+    if (this.cg && !this.cg.over) this.startTicker();
   }
 
   // ---------- turordning ----------
@@ -130,22 +200,22 @@ export class Coach extends Trainer {
       this.locked = false;
       this.cg.pre = null;
       this.cg.hint_level = 0; this.cg.hinted = null;
+      this.host.panel(true);
+      if (!this.cg.analyse) return; // tyst läge: ingen analys medan du spelar
       const t = this.token;
       const info = await this.evalFor(b);
       if (this.token !== t || this.board !== b) return;
       this.cg.pre = { fen: b.fen(), cp: info.cp, pv: info.pv };
       this.gradeCoachMove(b);
       const last = this.cg.last_cp;
-      // Coachen spelar ibland fel med flit på låga nivåer: säg till så att du letar efter straffet.
-      if (last !== null && info.cp - last >= 200 && this.cg.elo < 1600) this.say(lines.NUDGES[2]);
-      else if (Math.random() < 0.6) this.say(lines.opportunity(b, info.pv, this.userColor));
+      if (last !== null && info.cp - last >= 200 && this.cg.elo < 1600) this.say(lines.NUDGES[2], { important: true });
+      else if (Math.random() < 0.5) this.say(lines.opportunity(b, info.pv, this.userColor));
     } else {
       this.locked = true;
       this.coachMove();
     }
   }
 
-  // Bricka även på coachens drag: jämför värderingen före och efter (sett från coachen).
   gradeCoachMove(board) {
     const hist = this.cg.history;
     if (hist.length < 2 || board.turn !== this.userColor) return;
@@ -164,42 +234,49 @@ export class Coach extends Trainer {
     }
     if (!cls) return;
     this.cg.classes[ply] = cls;
-    if (this.last && this.last.eq(move) && !this.board.isCheckmate()) { this.badges = [{ sq: move.to, kind: cls }]; this.host.redraw(); }
+    if (this.last && this.last.eq(move) && !this.board.isCheckmate() && this.viewK === null) { this.badges = [{ sq: move.to, kind: cls }]; this.host.redraw(); }
     this.host.panel(true);
   }
 
   async coachMove() {
-    const board = this.board, elo = this.cg.elo, t = this.token;
+    const board = this.board, cg = this.cg, elo = cg.elo, t = this.token;
     const started = Date.now();
-    let move;
+    cg.thinking = true;
+    this.host.panel(true);
+    let move = null;
     try {
-      if (elo >= 3200) move = (await this.host.search(board.fen(), { ms: 500, multipv: 1 })).best;
-      else if (elo >= 1320) move = (await this.host.search(board.fen(), { ms: 400, multipv: 1, elo: Math.min(3190, elo) })).best;
-      else {
-        const n = Math.min(6, board.legalMoves().length);
-        const r = await this.host.search(board.fen(), { ms: 200, multipv: n });
-        const sign = board.turn ? 1 : -1;
-        const scored = r.lines.filter(l => l.pv.length).map(l => [l.pv[0], l.score * sign]);
-        const [temp, rand] = weakness(elo);
-        if (Math.random() < rand || !scored.length) move = board.legalMoves()[Math.floor(Math.random() * board.legalMoves().length)].uci();
+      await this.calibrated;
+      const ply = board.stack.length;
+      if (ply < cg.book * 2) {
+        // Öppningsteori: ett drag som leder till en känd öppningsställning (så långt nivån följer teorin).
+        const book = openingBook();
+        const cands = board.legalMoves().filter(m => board.pushed(m).epd() in book);
+        if (cands.length) move = cands[Math.floor(Math.random() * cands.length)];
+      }
+      if (!move) {
+        const think = Math.min(cg.think, 0.35);
+        if (elo <= strength.HUMAN_MAX) move = await strength.choose(this.host.search, board, elo, think, cg.sloppy);
+        else if (cg.sloppy > 0 && Math.random() < 0.35 * cg.sloppy) move = await strength.choose(this.host.search, board, strength.HUMAN_MAX, think, cg.sloppy);
         else {
-          const top = Math.max(...scored.map(x => x[1]));
-          const weights = scored.map(([, s]) => Math.exp(Math.max(-30, (s - top) / temp)));
-          let x = Math.random() * weights.reduce((a, b) => a + b, 0);
-          move = scored[scored.length - 1][0];
-          for (const [k, w] of weights.entries()) { x -= w; if (x <= 0) { move = scored[k][0]; break; } }
+          const r = await this.host.search(board.fen(), elo >= 3200 ? { ms: 600, multipv: 1 } : { ms: Math.max(250, think * 1000), multipv: 1, elo: Math.min(3190, Math.max(1320, elo)) });
+          move = Move.fromUci(r.best);
         }
       }
-    } catch (e) { this.say('Stockfish svarade inte: ' + (e.message || e)); return; }
+    } catch (e) { cg.thinking = false; this.say('Stockfish svarade inte: ' + (e.message || e), { force: true, tone: 'bad' }); return; }
     if (this.token !== t) return;
-    const m = typeof move === 'string' ? Move.fromUci(move) : move;
-    const wait = Math.max(0, 700 - (Date.now() - started));
-    this.later(wait, () => this.coachPlayed(board, m));
+    // Tempo: Direkt (ingen paus), Snabbt (kort paus så att man hinner se) eller Naturligt (som en människa).
+    const elapsed = Date.now() - started;
+    let want = { instant: 0, fast: 250, natural: 550 + Math.random() * 900 }[this.prefs.tempo] ?? 250;
+    if (cg.clock && this.prefs.tempo === 'natural') want = Math.min(want, this.clockLeft(!cg.user) / 40);
+    this.later(Math.max(0, want - elapsed), () => this.coachPlayed(board, move));
   }
 
   coachPlayed(before, move) {
-    const comment = this.commentCoach(before, move);
-    this.play(move); // coachens bricka kommer när draget är bedömt (gradeCoachMove)
+    if (this.cg.over) return;
+    this.cg.thinking = false;
+    const comment = this.prefs.comments === 'all' ? this.commentCoach(before, move) : null;
+    if (this.viewK !== null) this.host.sound(before.isCapture(move) ? 'capture' : 'move-opponent');
+    this.play(move);
     this.updateOpening();
     if (comment) this.say(comment);
     this.host.panel(true);
@@ -211,8 +288,10 @@ export class Coach extends Trainer {
     const before = this.board;
     const pre0 = this.cg.pre && this.cg.pre.fen === before.fen() ? this.cg.pre : null;
     this.locked = true;
-    this.clearMsgs(); // som chess.com: förra rundans bubblor försvinner när du drar
+    this.host.notice(null);
     this.play(move);
+    this.updateOpening();
+    if (!this.cg.analyse) { this.host.panel(true); return this.nextTurn(); }
     const after = this.board, t = this.token;
     const pre = pre0 || { fen: before.fen(), ...(await this.evalFor(before)) };
     let post;
@@ -233,32 +312,35 @@ export class Coach extends Trainer {
     this.cg.classes[ply] = cls;
     this.cg.last_cp = post.cp;
     this.cg.last_post = { ...post, ply };
-    if (!after.isCheckmate()) this.badges = [{ sq: move.to, kind: cls }];
-    const changed = this.updateOpening();
+    if (!after.isCheckmate() && this.viewK === null) this.badges = [{ sq: move.to, kind: cls }];
     this.host.redraw();
     this.host.panel(true);
     const stalemateBlunder = after.c.isStalemate() && pre.cp > 300;
-    if ((cls === 'blunder' || stalemateBlunder) && !after.isCheckmate()) return this.intervene(before, move, post, stalemateBlunder);
-    const comment = this.commentUser(before, move, cls, best, changed);
-    this.say(comment);
-    const worry = lines.coachWorry(before, after, !this.userColor);
-    if (worry && (!comment || Math.random() < 0.5)) this.say(worry);
-    this.later(350, () => this.nextTurn());
+    if (this.prefs.stop && (cls === 'blunder' || stalemateBlunder) && !after.isCheckmate()) return this.intervene(before, move, post, stalemateBlunder);
+    if (cls === 'mistake' || cls === 'blunder') {
+      const start = cls === 'mistake' ? 'Ett misstag' : 'En blunder';
+      this.say(best ? `${start}. Bättre var ${moveText(before, best)}.` : start + '.', { important: true, tone: 'bad', head: `${fig(before.san(move))}: ${CLASS_SV[cls][1].toLowerCase()}` });
+    } else if (this.prefs.comments === 'all') {
+      this.say(this.commentUser(before, move, cls, best));
+      const worry = lines.coachWorry(before, after, !this.userColor);
+      if (worry && Math.random() < 0.4) this.later(1600, () => this.say(worry));
+    }
+    this.nextTurn();
   }
 
-  // Som chess.com: stoppa vid en blunder, visa hotet och låt dig välja Försök igen eller Fortsätt.
+  // Stoppar vid en blunder (om Stoppa mig vid blundrar är på), visar hotet och låter dig ta om draget.
   intervene(before, move, post, stalemate) {
     const san = before.san(move);
     const after = this.board;
     let text;
     if (stalemate) {
-      text = 'Det här blir patt, alltså remi, fast du står och vinner. Jag har inga lagliga drag. Vill du ta om draget och fortsätta partiet?';
+      text = 'Det här blir patt, alltså remi, fast du står och vinner. Vill du ta om draget?';
       this.tints = { [after.king(!this.userColor)]: 'bad' };
     } else {
       const reply = post.pv[0] && after.isLegal(post.pv[0]) ? post.pv[0] : null;
       if (reply) {
         const [swing, end] = materialAfter(after, post.pv, this.userColor);
-        text = `Om du spelar ${san} kan jag svara: ${moveText(after, reply)}.`;
+        text = `Om du spelar ${san} kan jag svara ${moveText(after, reply)}.`;
         if (end.isCheckmate()) text += ' Det leder till matt mot dig.';
         else if (swing <= -2) text += ` Då ${tradeText(after, end, this.userColor, 'du')}.`;
         this.arrows = [{ from: reply.from, to: reply.to, kind: 'threat' }];
@@ -267,15 +349,14 @@ export class Coach extends Trainer {
     }
     this.cg.waiting = true;
     this.host.redraw();
-    this.msgs.push({ id: ++this.msgId, head: 'Försiktigt!', body: text, tone: 'bad' });
-    this.msgs = this.msgs.slice(-2);
-    this.setActions([['Fortsätt', () => this.interveneContinue()], ['↻ Försök igen', () => this.coachRetry(), 'primary']]);
+    this.host.notice(text, { tone: 'bad', head: 'Försiktigt!', ms: 0 });
+    this.setActions([['Fortsätt ändå', () => this.interveneContinue()], ['Försök igen', () => this.coachRetry(), 'primary']]);
   }
   interveneContinue() {
     this.cg.waiting = false;
     this.arrows = []; this.tints = {};
+    this.host.notice(null);
     this.gameActions();
-    this.say('Okej, vi fortsätter. Se upp nu!');
     this.host.redraw();
     this.nextTurn();
   }
@@ -285,68 +366,115 @@ export class Coach extends Trainer {
     for (const p of Object.keys(this.cg.classes)) if (+p >= n - 1) delete this.cg.classes[p];
     this.board = h[n - 1];
     this.last = this.board.stack.length ? this.board.stack[this.board.stack.length - 1] : null;
-    this.arrows = []; this.tints = {}; this.badges = []; this.rings = [];
-    this.cg.last_cp = null; // värderingen efter blundern gäller inte längre
+    this.arrows = []; this.tints = {}; this.badges = []; this.rings = []; this.selected = null;
+    this.cg.last_cp = null;
+    this.viewK = null;
     this.updateOpening();
   }
   coachRetry() {
     this.cg.waiting = false;
+    this.host.notice(null);
     this.restoreTo(this.cg.history.length - 1);
     this.gameActions();
-    this.say('Bra, försök hitta ett bättre drag. Titta på vad jag hotar.');
     this.host.redraw();
     this.nextTurn();
   }
 
   // ---------- knappar ----------
-  coachHint() {
+  async coachHint() {
     if (!this.cg || this.cg.over || this.board.turn !== this.userColor || this.locked) return;
-    const pre = this.cg.pre;
-    if (!pre || !pre.pv.length) return this.say('Jag tänker fortfarande. Tryck igen om en sekund.');
+    if (this.viewK !== null) this.goView(null);
+    let pre = this.cg.pre;
+    if (!pre || pre.fen !== this.board.fen()) {
+      // Tyst läge: ställningen analyseras först när du ber om ett tips.
+      const b = this.board, t = this.token;
+      this.host.notice('Jag tittar på ställningen …', { ms: 0 });
+      const info = await this.evalFor(b, 400);
+      if (this.token !== t || this.board !== b) return;
+      pre = this.cg.pre = { fen: b.fen(), cp: info.cp, pv: info.pv };
+    }
+    if (!pre.pv.length) return;
     const best = pre.pv[0];
     this.cg.hints++;
     const level = this.cg.hint_level = Math.min(3, this.cg.hint_level + 1);
     this.cg.hinted = best;
-    // Tre steg som på chess.com: en fråga, sedan blå ruta på rätt pjäs, sist en pil.
-    if (level === 1) this.say(lines.hintQuestion(this.board, best));
+    // Tre steg: en fråga, sedan rätt pjäs markerad, sist en pil.
+    if (level === 1) this.say(lines.hintQuestion(this.board, best), { force: true, head: 'Tips', ms: 6000 });
     else {
+      this.host.notice(null);
       this.tints = { [best.from]: 'hint' };
       if (level === 3) this.arrows = [{ from: best.from, to: best.to, kind: 'hint' }];
     }
     this.host.redraw();
   }
+  // Ta tillbaka: tillbaka till före ditt senaste drag (och coachens svar). Fungerar som förut, oberoende av bläddring.
   coachTakeback() {
-    if (!this.cg || this.cg.over || this.locked) return;
+    if (!this.cg || this.cg.over) return;
     const h = this.cg.history;
-    if (h.length < 2) return;
     let n = h.length - 1;
-    while (n > 1 && h[n - 1].turn !== this.userColor) n--;
+    while (n >= 1 && h[n - 1].turn !== this.userColor) n--;
+    if (n < 1) return; // inget eget drag att ta tillbaka än
     this.token++;
+    this.cg.thinking = false;
+    this.cg.waiting = false;
+    this.host.notice(null);
     this.restoreTo(n);
-    this.say('Draget är taget tillbaka. Försök igen.');
+    this.gameActions();
     this.host.redraw();
     this.nextTurn();
   }
   coachResign() {
-    // Fråga först, som chess.com, så att man inte ger upp av misstag.
     if (this.cg && !this.cg.over) {
-      this.setActions([['Är du säker på att du vill ge upp?', null], ['Avbryt', () => this.gameActions()], ['Ge upp', () => this.finish(true), 'danger']]);
+      this.setActions([['Vill du ge upp partiet?', null], ['Avbryt', () => this.gameActions()], ['Ge upp', () => this.finish({ resigned: true }), 'danger']]);
     }
   }
 
-  // ---------- coachens kommentarer ----------
+  // ---------- bläddra bakåt och framåt under partiet ----------
+  // viewK = antal halvdrag som visas (null = partiet just nu). Brädet är skrivskyddat medan du tittar bakåt,
+  // vyn står still när coachen drar, och framåt går alltid bara ett drag i taget.
+  plies() { return this.cg ? this.cg.history.length - 1 : 0; }
+  step(d) {
+    if (!this.cg) return;
+    const n = this.plies(), cur = this.viewK ?? n;
+    const next = Math.max(0, Math.min(n, cur + d));
+    if (next === cur) return;
+    this.goView(next, d === 1 ? this.cg.history[next].stack[next - 1] : null, d === -1);
+  }
+  goView(k, anim = null, back = false) {
+    const n = this.plies();
+    if (k === null) k = n;
+    if (this.viewK === null) this.seen = n;
+    this.viewK = k >= n ? null : k;
+    this.selected = null;
+    if (back) this.host.sound('move-self');
+    this.host.redraw(anim);
+    this.host.panel(true);
+  }
+  onStripPick(k) { if (this.cg) this.goView(k); }
+  onSquare(sq) { if (this.viewK !== null) return; super.onSquare(sq); }
+  onDrop(from, to) { if (this.viewK !== null) return this.host.redraw(); super.onDrop(from, to); }
+  canDrag(sq) { return this.viewK === null && !this.cg?.over && super.canDrag(sq); }
+  view() {
+    if (this.cg && this.viewK !== null) {
+      const k = this.viewK, b = this.cg.history[k], n = this.plies();
+      const cls = this.cg.classes[k - 1];
+      const m = k > 0 ? b.stack[k - 1] : null;
+      return { board: b, last: m, arrows: [], tints: {}, sel: null, dots: null, badges: m && cls && BAD.includes(cls) ? [{ sq: m.to, kind: cls }] : [],
+        flipped: this.userColor === false, viewTag: { k, n, fresh: n - this.seen } };
+    }
+    return super.view();
+  }
+
+  // ---------- coachens kommentarer (bara med Kommentarer = Alla) ----------
   updateOpening() {
     const name = openingBook()[this.board.epd()];
     if (name && name !== this.cg.opening) { this.cg.opening = name; return true; }
     return false;
   }
-  commentUser(before, move, cls, best, openingChanged) {
+  commentUser(before, move, cls, best) {
     const after = this.board, color = this.userColor;
     if (this.cg.hinted && this.cg.hinted.eq(move)) return lines.hintSolved(before, move);
-    if (cls === 'inaccuracy' || cls === 'mistake') {
-      const start = cls === 'inaccuracy' ? 'Lite onoggrant' : 'Det där var ett misstag';
-      return best ? `${start}. Bättre var ${moveText(before, best)}.` : start + '.';
-    }
+    if (cls === 'inaccuracy') return best ? `Lite onoggrant. Bättre var ${moveText(before, best)}.` : 'Lite onoggrant.';
     if (before.isCastling(move)) return 'Bra, nu står kungen säkert och tornet kommer in i spelet.';
     if (before.isCapture(move)) {
       const taken = before.isEnPassant(move) ? PAWN : before.pieceTypeAt(move.to);
@@ -354,19 +482,17 @@ export class Coach extends Trainer {
       if (free && VALUE[taken] >= 3) return `Snyggt! Du tog ${PIECE_WORDS[taken][0]} gratis.`;
       if (VALUE[taken] === VALUE[before.pieceTypeAt(move.from)]) return 'Ett jämnt byte. Det är ofta bra när du ligger före.';
     }
-    if (openingChanged && cls === 'book') return `Det här kallas ${this.cg.opening}.`;
-    if (this.cg.history.length - 2 < 2) return 'Öppningen handlar oftast om att slåss om mitten av brädet.';
     const can = lines.enables(before, after, color);
     if (can) return can;
     if (['best', 'great', 'excellent'].includes(cls) && Math.random() < 0.7) { const p = lines.praise(before, move); if (p) return p; }
     if (newCenter(before, after, color).length && before.pieceTypeAt(move.from) === PAWN) return 'Bra sätt att använda bönderna för att kontrollera mitten.';
-    if (before.fullmoveNumber <= 12 && isDevelopment(before, move)) return 'Bra, en pjäs till är med i spelet. Ju fler pjäser som är ute, desto starkare blir ditt anfall.';
-    return lines.filler();
+    if (before.fullmoveNumber <= 12 && isDevelopment(before, move)) return 'Bra, en pjäs till är med i spelet.';
+    return null;
   }
   commentCoach(before, move) {
     const after = before.pushed(move);
     const you = !before.turn;
-    if (after.isCheckmate()) return 'Schack matt! Bra kämpat. Gå igenom partiet så ser du var det vände.';
+    if (after.isCheckmate()) return null;
     if (after.isCheck()) return 'Schack! Hur skyddar du kungen?';
     if (before.isCapture(move)) {
       const taken = before.isEnPassant(move) ? PAWN : before.pieceTypeAt(move.to);
@@ -377,19 +503,26 @@ export class Coach extends Trainer {
     const threatened = hanging(after, you).filter(([s]) => !old.has(s));
     if (threatened.length) {
       const [s, pt] = maxBy(threatened, x => VALUE[x[1]]);
-      return `Se upp: din ${INDEF[pt]} på ${sqn(s)} är hotad. Vad gör du åt det?`;
+      return `Se upp: din ${INDEF[pt]} på ${sqn(s)} är hotad.`;
     }
     const name = openingBook()[after.epd()];
     if (name && name !== this.cg.opening) return `Nu blir det ${name}.`;
-    if (before.isCastling(move)) return 'Jag rockerar och ställer kungen i säkerhet.';
-    if (Math.random() < 0.6) { const plan = lines.coachPlan(before, move); if (plan) return plan; }
-    return lines.filler();
+    if (Math.random() < 0.4) return lines.coachPlan(before, move);
+    return null;
   }
 
   // ---------- slut ----------
-  finish(resigned = false) {
-    this.cg.over = true;
+  finish({ resigned = false, timeout = null } = {}) {
+    const cg = this.cg;
+    if (cg.over) return;
+    if (cg.clock && cg.clock.running !== null) { cg.clock.t[cg.clock.running] = this.clockLeft(cg.clock.running); cg.clock.running = null; }
+    cg.over = true;
     this.locked = true;
+    cg.thinking = false;
+    this.tick();
+    this.stopGameClock();
+    if (this.viewK !== null) { this.viewK = null; this.host.redraw(); }
+    this.host.notice(null);
     const b = this.board, you = this.userColor;
     let title, sub, won;
     if (resigned) {
@@ -397,6 +530,10 @@ export class Coach extends Trainer {
       this.arrows = []; this.tints = {};
       this.badges = [{ sq: b.king(you), kind: 'resign' }, { sq: b.king(!you), kind: 'winner' }];
       this.host.redraw();
+    } else if (timeout !== null) {
+      won = timeout !== you;
+      title = won ? 'Du vann!' : 'Coachen vann';
+      sub = 'på tid';
     } else if (b.isCheckmate()) {
       won = b.turn !== you;
       title = won ? 'Du slog coachen!' : 'Coachen vann';
@@ -405,34 +542,72 @@ export class Coach extends Trainer {
       won = null; title = 'Remi';
       sub = b.c.isStalemate() ? 'patt' : b.c.isInsufficientMaterial() ? 'för lite material' : 'upprepning eller 50-dragsregeln';
     }
-    const counts = {};
-    for (const cls of Object.values(this.cg.classes)) counts[cls] = (counts[cls] || 0) + 1;
-    const bad = (counts.blunder || 0) + (counts.mistake || 0);
-    let line;
-    if (won) { line = 'Grattis, det förtjänade du! Vill du spela igen?'; this.host.celebrate(); }
-    else if (bad >= 3) line = 'Flera av felen kom från att missa vad jag hotade. Gå igenom partiet och titta på de röda dragen.';
-    else if (won === null) line = 'Jämnt parti! Gå igenom det och se om det fanns en väg till vinst.';
-    else line = 'Bra kämpat. Gå igenom partiet så hittar vi var det vände.';
-    this.say(line);
-    this.result = { title, sub, line, counts };
+    // Vit vann om du vann som vit eller förlorade som svart.
+    cg.resultTag = won === null ? '1/2-1/2' : won === you ? '1-0' : '0-1';
+    this.host.sound('game-end');
+    if (won) this.host.celebrate();
+    // Resultat per nivå (visas i statistiken) och adaptiv nivå.
+    const res = store.get('coach_results', {});
+    const r = (res[cg.elo] ||= { w: 0, d: 0, l: 0 });
+    r[won === null ? 'd' : won ? 'w' : 'l']++;
+    store.set('coach_results', res);
+    let levelNote = null;
+    if (this.prefs.adaptive) {
+      const quick = b.stack.length < 60 && (b.isCheckmate() || resigned);
+      const delta = won === null ? 0 : (won ? 1 : -1) * (quick ? 100 : 50);
+      if (delta) {
+        this.prefs.elo = clampElo(cg.elo + delta);
+        this.savePrefs();
+        levelNote = `Nivån ${delta > 0 ? 'höjs' : 'sänks'} till ${this.prefs.elo} till nästa parti.`;
+      }
+    }
+    this.result = { title, sub, won, levelNote, analysis: null, progress: 0 };
     this.showResult();
-    this.setActions([['Partigranskning', () => this.toReview(), 'primary'], ['Nytt parti', () => this.start_coach()]]);
+    this.setActions([['Nytt parti', () => this.start_coach()], ['Revansch', () => this.rematch()], ['Granska partiet', () => this.toReview(), 'primary']]);
+    this.host.panel(true);
+    // Hela partiet analyseras i bakgrunden; sammanfattningen fylls i när det är klart.
+    const result = this.result;
+    this.host.analyseQuiet(this.pgn(), (k, total) => {
+      if (this.result !== result) return;
+      result.progress = Math.round(k / total * 100);
+      const el = document.getElementById('r-prog');
+      if (el) el.textContent = `Analyserar partiet … ${result.progress} %`;
+    }).then(a => {
+      if (this.result !== result) return;
+      result.analysis = a;
+      if (document.querySelector('.board-overlay .result')) this.showResult();
+    }).catch(() => { if (this.result === result) { result.failed = true; this.showResult(); } });
   }
   showResult() {
-    const { title, sub, line, counts } = this.result;
-    let cells = '';
-    for (const cls of ['great', 'best', 'excellent', 'mistake', 'blunder']) {
-      if (!counts[cls] && (cls === 'great' || cls === 'mistake')) continue;
-      cells += `<div class="rc">${icon(cls)}<b>${counts[cls] || 0}</b><span>${CLASS_SV[cls][1]}</span></div>`;
-    }
-    this.host.overlay(`<div class="result"><button class="rx" data-ract="close">✕</button><div class="rtop"><h3>${esc(title)}</h3><p class="rsub">${esc(sub)}</p></div>
-      <div class="rbody"><div class="rcoach"><div class="avatar"><img src="${pieceCode('wN')}" alt=""></div><p class="rline">${esc(line)}</p></div><div class="rcells">${cells}</div>
-      <button class="gbtn" data-ract="review">Partigranskning</button><button class="gbtn grey" data-ract="new">Nytt parti</button></div></div>`,
-    { review: () => this.toReview(), new: () => this.start_coach(), close: () => this.host.overlay(null) });
+    const R = this.result;
+    if (!R) return;
+    const you = this.cg.user;
+    let body = '';
+    if (R.levelNote) body += `<p class="rsub" style="margin:0 0 10px">${esc(R.levelNote)}</p>`;
+    const a = R.analysis;
+    if (a) {
+      body += `<div class="racc"><div><b>${a.acc[you] !== null ? a.acc[you].toFixed(1) : '–'}</b><span>Din precision</span></div>`
+        + `<div><b>${a.acc[!you] !== null ? a.acc[!you].toFixed(1) : '–'}</b><span>Coachens</span></div></div>`;
+      const counts = {};
+      a.plies.forEach((p, i) => { if (a.game.boards[i].turn === you) counts[p.cls] = (counts[p.cls] || 0) + 1; });
+      body += '<div class="rcells">' + ['blunder', 'mistake', 'miss', 'inaccuracy'].map(c => `<div class="rc" title="${CLASS_SV[c][1]}">${icon(c)}<b>${counts[c] || 0}</b></div>`).join('') + '</div>';
+      // Dina 2–3 sämsta drag som små bräden.
+      const worst = a.plies.map((p, i) => [p, i]).filter(([p, i]) => a.game.boards[i].turn === you && BAD.includes(p.cls))
+        .sort((x, y) => y[0].loss - x[0].loss).slice(0, 3);
+      if (worst.length) {
+        body += '<div class="worst">' + worst.map(([p, i]) => `<button data-ply="${i + 1}">${miniBoard(a.game.boards[i + 1], a.game.moves[i], p.cls, !you)}`
+          + `<span>${Math.floor(i / 2) + 1}${i % 2 ? '…' : '.'} ${esc(fig(a.game.sans[i]))}</span></button>`).join('') + '</div>';
+      } else body += '<p class="pending">Inga misstag i partiet. Snyggt!</p>';
+    } else if (R.failed) body += '<p class="pending">Analysen gick inte att göra just nu. Granska partiet för att försöka igen.</p>';
+    else body += `<p class="pending"><span class="thinking"><i></i><i></i><i></i></span><span id="r-prog">Analyserar partiet … ${R.progress} %</span></p>`;
+    this.host.overlay(`<div class="result"><button class="rx" data-ract="close" aria-label="Stäng">✕</button><div class="rtop"><h3>${esc(R.title)}</h3><p class="rsub">${esc(R.sub)} · nivå ${this.cg.elo}</p></div>
+      <div class="rbody">${body}<button class="gbtn" data-ract="review">Granska partiet</button></div></div>`,
+    { review: () => this.toReview(), rematch: () => this.rematch(), new: () => this.start_coach(), close: () => this.host.overlay(null) });
+    const ov = document.querySelector('.board-overlay');
+    if (ov) ov.querySelectorAll('[data-ply]').forEach(btn => { btn.onclick = () => this.toReview(+btn.dataset.ply); });
   }
 
-  // Lämnar över partiet till Partigranskning, som analyserar det med de vanliga förklaringarna.
-  toReview() {
+  pgn() {
     const h = this.cg.history;
     const me = this.host.myName() || 'Du', coach = `Coach (${this.cg.elo})`;
     const white = this.userColor ? me : coach, black = this.userColor ? coach : me;
@@ -442,45 +617,51 @@ export class Coach extends Trainer {
       if (b.turn) moves += `${b.fullmoveNumber}. `;
       moves += b.san(h[k + 1].stack[h[k + 1].stack.length - 1]) + ' ';
     }
-    const b = this.board;
-    const result = b.isCheckmate() ? (b.turn ? '0-1' : '1-0') : this.cg.over && this.badges.some(x => x.kind === 'resign') ? (this.userColor ? '0-1' : '1-0') : this.cg.over ? '1/2-1/2' : '*';
-    const pgn = `[Event "Spela med coach"]\n[Date "${today().replace(/-/g, '.')}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}${result}`;
+    const result = this.cg.over ? this.cg.resultTag || '*' : '*';
+    return `[Event "Spela med coach"]\n[Date "${today().replace(/-/g, '.')}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n\n${moves}${result}`;
+  }
+  // Lämnar över partiet till Partigranskning (öppnar på drag 0, eller på ett drag du tryckt på i sammanfattningen).
+  toReview(ply = 0) {
     this.host.overlay(null);
-    this.host.toReview(pgn);
+    this.host.toReview(this.pgn(), ply);
   }
 
-  // ---------- HTML: pratbubblor ovanför brädet, dragraden och knappraden ----------
+  // ---------- HTML ----------
   coachHtml() {
-    return this.msgs.map((m, k) => {
-      const newest = k === this.msgs.length - 1;
-      return `<div class="bubble msg ${m.tone || ''}${newest && !m.typed ? ' typing' : ''}" data-id="${m.id}">${m.head ? `<div class="head"><span class="t">${esc(m.head)}</span></div>` : ''}`
-        // Medan texten skrivs fram ligger resten osynlig, så att bubblan redan har sin fulla storlek och brädet står still.
-        + (m.typed || !newest ? `<div class="txt">${esc(m.body || '')}</div></div>` : `<div class="txt" data-full="${esc(m.body || '')}"><span class="shown"></span><span class="rest">${esc(m.body || '')}</span></div></div>`);
-    }).join('');
+    const b = this.bubble;
+    return `<div class="bubble ${b.tone || ''}"><div class="head"><span class="t">${esc(b.head)}</span></div>${b.body ? `<div class="txt">${esc(b.body)}</div>` : ''}</div>`;
   }
-  boardShown() { return true; }
-  evalCp() {
-    const cp = this.cg ? this.cg.last_cp : null;
-    return cp === null || cp === undefined ? null : (this.userColor ? cp : -cp);
+  boardShown() { return !!this.cg; }
+  showEval() { return false; }
+  // Spelarraderna ovanför och under brädet: bild, namn, material och klocka.
+  playersHtml() {
+    if (!this.cg) return null;
+    const cg = this.cg, you = this.userColor;
+    const start = { 1: 8, 2: 2, 3: 2, 4: 2, 5: 1 }, val = { 1: 1, 2: 3, 3: 3, 4: 5, 5: 9 };
+    const left = { true: { ...start }, false: { ...start } };
+    for (const p of this.board.squares()) if (p && p.type < 6) left[p.color][p.type]--;
+    const taken = color => { // pjäser som color har tagit
+      let h = '', pts = 0;
+      for (const t of [1, 2, 3, 4, 5]) { const k = Math.max(0, left[!color][t]); pts += k * val[t]; for (let i = 0; i < k; i++) h += `<img src="${pieceUrl(t, !color)}" alt="">`; }
+      return [h, pts];
+    };
+    const [hy, py] = taken(you), [hc, pc] = taken(!you);
+    const clock = color => (cg.clock ? `<span class="clock${cg.clock.running === color ? ' on' : ''}" id="${color === you ? 'clk-bot' : 'clk-top'}">${fmtClock(this.clockLeft(color))}</span>` : '');
+    const think = cg.thinking && !cg.over ? '<span class="thinking" aria-label="Coachen tänker"><i></i><i></i><i></i></span>' : '';
+    const top = `<span class="pic coach"><img src="${pieceCode('wN')}" alt=""></span><span class="nm">Coach ${cg.elo}</span>${think}`
+      + `<span class="mat">${hc}${pc > py ? `<b>+${pc - py}</b>` : ''}</span>${clock(!you)}`;
+    const bot = `<span class="pic"><img src="${pieceCode(you ? 'wK' : 'bK')}" alt=""></span><span class="nm">${esc(this.host.myName() || 'Du')}</span>`
+      + `<span class="mat">${hy}${py > pc ? `<b>+${py - pc}</b>` : ''}</span>${clock(you)}`;
+    return { top, bot };
   }
   panelHtml() {
-    // Raden finns från första draget, även tom, så att brädet inte krymper när öppningen får ett namn.
     if (this.cg) return `<p class="opening fit">${this.cg.opening ? esc(this.cg.opening) : '&nbsp;'}</p>`;
-    // Före partiet: förklaringen ligger under brädet och syns bara på höga skärmar, så att nivå och Spela alltid får plats.
-    return '<div class="pad optional"><div class="trows">' + this.rows.map(([t, tag]) => (tag === 'h' ? `<h4>${esc(t)}</h4>` : `<p class="${tag || ''}">${esc(t)}</p>`)).join('') + '</div></div>';
+    return this.setupHtml();
   }
-  // Före partiet: nivå i en meny, färg med tre rutor och en stor Spela-knapp.
-  barHtml() {
-    if (this.cg) return null;
-    const opts = this.choices.map(([label], k) => `<option value="${k}"${k === this.choice ? ' selected' : ''}>${esc(label)}</option>`).join('');
-    const col = (k, inner, title) => `<button class="${k}${this.colorPick === k ? ' on' : ''}" data-color="${k}" aria-label="${title}">${inner}</button>`;
-    return `<div class="pick"><select id="c-level" aria-label="Nivå">${opts}</select><div class="colors">`
-      + col('w', `<img src="${pieceCode('wK')}" alt="">`, 'Spela som vit') + col('r', '?', 'Slumpa färg') + col('b', `<img src="${pieceCode('bK')}" alt="">`, 'Spela som svart')
-      + '</div></div><button class="gbtn full" id="c-play">Spela</button>';
-  }
+  barHtml() { return null; }
   stripHtml() {
     if (!this.cg) return '';
-    const h = this.cg.history;
+    const h = this.cg.history, at = this.viewK ?? h.length - 1;
     let out = '';
     for (let k = 0; k + 1 < h.length; k++) {
       const b = h[k];
@@ -490,29 +671,94 @@ export class Coach extends Trainer {
       const cls = this.cg.classes[k];
       const mark = ['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? icon(cls) : '';
       const col = ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(cls) ? ` t-${cls}` : '';
-      out += `<div class="mv${k + 2 === h.length ? ' cur' : ''}${col}">${mark}${esc(fig(san))}</div>`;
+      out += `<div class="mv${k + 1 === at ? ' cur' : ''}${col}" data-ply="${k + 1}">${mark}${esc(fig(san))}</div>`;
     }
-    return out;
+    return out || `<span class="n" style="margin-left:6px">${this.userColor ? 'Du börjar' : 'Coachen börjar'}</span>`;
   }
+
+  // Före partiet: nivå (exakt Elo med reglage, snabbval och sparade nivåer), färg, klocka, kommentarer och mer.
+  setupHtml() {
+    const P = this.prefs, elo = this.elo();
+    const seg = (key, opts) => `<div class="seg" data-cp="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    const sw = key => `<label class="sw"><input type="checkbox" data-cpsw="${key}"${P[key] ? ' checked' : ''}><span></span></label>`;
+    const pct = (elo - 100) / 3100 * 100;
+    let h = '<div class="pad">';
+    h += `<div class="levelcard"><div class="elo"><span class="hint" style="margin:0">Coachens nivå</span><b id="c-elo">${elo}</b></div>`
+      + `<div class="row" style="align-items:center;margin:4px 0"><button class="btn small" data-elo="-25" aria-label="Lägre">−</button>`
+      + `<input type="range" id="c-elo-r" min="100" max="3200" step="25" value="${elo}" style="--p:${pct}%" aria-label="Nivå"><button class="btn small" data-elo="25" aria-label="Högre">+</button></div>`
+      + `<div class="chips">${PRESETS.map(([e]) => `<button class="chip${e === elo ? ' on' : ''}" data-preset="${e}">${e}</button>`).join('')}</div>`
+      + (this.levels.length ? `<div class="chips">${this.levels.map((l, k) => `<button class="chip${l.elo === elo ? ' on' : ''}" data-level="${k}">${esc(l.name)} · ${l.elo}</button>`).join('')}</div>` : '')
+      + `<p class="hint" id="c-desc">${esc(this.eloDesc(elo))}</p></div>`;
+    h += '<div class="setlist">'
+      + `<div class="setrow"><b>Färg</b><div class="seg" data-cp="color">${[['w', `<img src="${pieceCode('wK')}" alt="Vit" style="width:22px;display:block;margin:auto">`], ['r', 'Slump'], ['b', `<img src="${pieceCode('bK')}" alt="Svart" style="width:22px;display:block;margin:auto">`]]
+        .map(([v, l]) => `<button data-v="${v}" class="${P.color === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`
+      + `<div class="setrow"><b>Klocka</b><select class="field" id="c-tc" style="width:auto;height:40px;font-size:14.5px">${TIME_CONTROLS.map(([v, l]) => `<option value="${v}"${P.tc === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`
+      + `<div class="setrow"><span><b>Kommentarer</b><small>Korta notiser vid brädet</small></span>${seg('comments', [['off', 'Av'], ['important', 'Viktiga'], ['all', 'Alla']])}</div>`
+      + `<div class="setrow"><span><b>Stoppa mig vid blundrar</b><small>Visar hotet och låter dig ta om draget</small></span>${sw('stop')}</div>`
+      + `<div class="setrow"><b>Coachens tempo</b>${seg('tempo', [['instant', 'Direkt'], ['fast', 'Snabbt'], ['natural', 'Naturligt']])}</div>`
+      + `<div class="setrow"><span><b>Anpassa nivån</b><small>Upp efter vinst, ner efter förlust (50–100)</small></span>${sw('adaptive')}</div>`
+      + '</div>';
+    h += `<button class="link" id="c-more">${this.moreOpen ? 'Dölj fler inställningar' : 'Fler inställningar för nivån'} ›</button>`;
+    if (this.moreOpen) {
+      const think = P.think ?? 0, sl = Math.round((+P.sloppy || 0) * 100), book = P.book ?? -1;
+      h += `<div class="levelcard">`
+        + `<label>Tänketid <span id="c-think-l">${P.think ? P.think.toFixed(2).replace('.', ',') + ' s' : `Auto (${String(strength.autoThink(elo)).replace('.', ',')} s)`}</span></label>`
+        + `<input type="range" id="c-think" min="0" max="1" step="0.05" value="${think}" style="--p:${think * 100}%">`
+        + `<label>Slarvighet <span id="c-sloppy-l">${sl} %</span></label><input type="range" id="c-sloppy" min="0" max="100" step="5" value="${sl}" style="--p:${sl}%">`
+        + `<label>Öppningsteori <span id="c-book-l">${book < 0 ? `Auto (${strength.autoBook(elo)} drag)` : book + ' drag'}</span></label>`
+        + `<input type="range" id="c-book" min="-1" max="12" step="1" value="${book}" style="--p:${(book + 1) / 13 * 100}%">`
+        + `<div class="row"><input class="field" id="c-name" placeholder="Namn, t.ex. Pappa" maxlength="24"><button class="btn go" id="c-save">Spara nivå</button></div>`
+        + (this.levels.length ? '<div class="accts">' + this.levels.map((l, k) => `<div class="arow"><label><b>${esc(l.name)}</b><span class="hint">${l.elo}${l.sloppy ? ` · slarv ${Math.round(l.sloppy * 100)} %` : ''}</span></label><button class="ax" data-dellevel="${k}" aria-label="Ta bort">✕</button></div>`).join('') + '</div>' : '')
+        + '</div>';
+    }
+    return h + '</div>';
+  }
+
   bind(root) {
-    const level = root.querySelector('#c-level');
-    if (level) level.onchange = () => { this.choice = +level.value; };
-    root.querySelectorAll('[data-color]').forEach(e => { e.onclick = () => { this.colorPick = e.dataset.color; this.host.panel(true); }; });
-    const play = root.querySelector('#c-play');
-    if (play) play.onclick = () => this.coachNew(this.colorPick === 'w' ? true : this.colorPick === 'b' ? false : Math.random() < 0.5);
-    // Den senaste bubblan skrivs fram bokstav för bokstav, som när coachen pratar.
-    const el = root.querySelector('.bubble.typing .txt');
-    const msg = this.msgs[this.msgs.length - 1];
-    if (!el || !msg) return;
-    const full = el.dataset.full;
-    let n = msg.shown || 0;
-    clearInterval(this.typer);
-    this.typer = setInterval(() => {
-      n = Math.min(full.length, n + 3);
-      msg.shown = n;
-      el.querySelector('.shown').textContent = full.slice(0, n);
-      el.querySelector('.rest').textContent = full.slice(n);
-      if (n >= full.length) { clearInterval(this.typer); msg.typed = true; el.closest('.bubble').classList.remove('typing'); }
-    }, 23);
+    if (this.cg) return;
+    const P = this.prefs;
+    const setElo = e => {
+      P.elo = clampElo(e); this.savePrefs();
+      const r = root.querySelector('#c-elo-r');
+      if (r) { r.value = P.elo; r.style.setProperty('--p', (P.elo - 100) / 3100 * 100 + '%'); }
+      root.querySelector('#c-elo').textContent = P.elo;
+      root.querySelector('#c-desc').textContent = this.eloDesc(P.elo);
+      root.querySelectorAll('[data-preset]').forEach(c => c.classList.toggle('on', +c.dataset.preset === P.elo));
+    };
+    const r = root.querySelector('#c-elo-r');
+    if (r) { r.oninput = () => setElo(+r.value); r.onchange = () => this.host.panel(true); }
+    root.querySelectorAll('[data-elo]').forEach(b => { b.onclick = () => setElo(this.elo() + +b.dataset.elo); });
+    root.querySelectorAll('[data-preset]').forEach(b => { b.onclick = () => { setElo(+b.dataset.preset); this.host.panel(true); }; });
+    root.querySelectorAll('[data-level]').forEach(b => {
+      b.onclick = () => { const l = this.levels[+b.dataset.level]; Object.assign(P, { elo: l.elo, think: l.think, sloppy: l.sloppy, book: l.book }); this.savePrefs(); this.host.panel(true); };
+    });
+    root.querySelectorAll('[data-cp]').forEach(g => g.querySelectorAll('button').forEach(b => {
+      b.onclick = () => { P[g.dataset.cp] = b.dataset.v; this.savePrefs(); g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+    }));
+    root.querySelectorAll('[data-cpsw]').forEach(c => { c.onchange = () => { P[c.dataset.cpsw] = c.checked; this.savePrefs(); }; });
+    const tc = root.querySelector('#c-tc');
+    if (tc) tc.onchange = () => { P.tc = tc.value; this.savePrefs(); };
+    const more = root.querySelector('#c-more');
+    if (more) more.onclick = () => { this.moreOpen = !this.moreOpen; this.host.panel(true); };
+    const range = (id, f, label) => {
+      const el = root.querySelector(id);
+      if (!el) return;
+      el.oninput = () => { el.style.setProperty('--p', (el.value - el.min) / (el.max - el.min) * 100 + '%'); f(+el.value); this.savePrefs(); root.querySelector(id + '-l').textContent = label(); };
+    };
+    range('#c-think', v => { P.think = v > 0 ? v : null; }, () => (P.think ? P.think.toFixed(2).replace('.', ',') + ' s' : `Auto (${String(strength.autoThink(this.elo())).replace('.', ',')} s)`));
+    range('#c-sloppy', v => { P.sloppy = v / 100; }, () => `${Math.round(P.sloppy * 100)} %`);
+    range('#c-book', v => { P.book = v < 0 ? null : v; }, () => (P.book === null ? `Auto (${strength.autoBook(this.elo())} drag)` : P.book + ' drag'));
+    const save = root.querySelector('#c-save');
+    if (save) {
+      save.onclick = () => {
+        const name = root.querySelector('#c-name').value.trim() || `Nivå ${this.elo()}`;
+        this.levels = this.levels.filter(l => l.name !== name).concat([{ name, elo: this.elo(), think: P.think, sloppy: +P.sloppy || 0, book: P.book }]);
+        store.set('coach_levels', this.levels);
+        this.host.panel(true);
+      };
+    }
+    root.querySelectorAll('[data-dellevel]').forEach(b => {
+      b.onclick = () => { this.levels.splice(+b.dataset.dellevel, 1); store.set('coach_levels', this.levels); this.host.panel(true); };
+    });
   }
 }

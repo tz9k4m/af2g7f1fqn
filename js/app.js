@@ -922,6 +922,9 @@ boardEl.addEventListener('pointerup', e => {
   if (S.tab !== 'review') {
     if (!act()) return;
     if (t.moved && t.drag) return sq !== null && sq !== t.sq ? act().onDrop(t.sq, sq) : drawTrain();
+    const dx = e.clientX - t.x, dy = e.clientY - t.y;
+    // Svep åt sidan (utan att dra en pjäs) bläddrar ett drag i coachpartiet.
+    if (act().step && act().cg && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) return act().step(dx < 0 ? 1 : -1);
     if (sq !== null) act().onSquare(sq);
     return;
   }
@@ -1128,7 +1131,33 @@ function openFetch() {
 
 const bookReady = loadBook();
 
-async function analyse(pgn, quiet = false) {
+// Vem du är i partiet: dina egna konton först, sedan andra kända konton.
+function meOf(headers) {
+  const lower = a => a.map(x => x.toLowerCase());
+  const mine = lower(activeAccounts()), known = lower(knownAccounts());
+  const w = (headers.White || '').toLowerCase(), b = (headers.Black || '').toLowerCase();
+  return mine.includes(w) ? true : mine.includes(b) ? false : known.includes(w) ? true : known.includes(b) ? false : null;
+}
+
+// Analyserar ett parti utan att visa något (t.ex. ett coachparti som just tagit slut). Ställningarna sparas,
+// så att granskningen öppnas direkt, och partiet räknas i statistiken som vanligt.
+async function analyseQuiet(pgn, progress) {
+  const game = loadGame(pgn);
+  await bookReady;
+  const key = 'pos:2:' + hash(gameKey(game.boards, game.moves));
+  let pos = store.get(key, null);
+  if (!pos || pos.length !== game.boards.length) {
+    pos = await getEngine().analysePositions(game.boards, (k, total, check) => { if (progress && !check) progress(k, total); }, MS_PER_POS);
+    store.set(key, pos);
+  }
+  const { plies, acc } = classifyAll(game.boards, game.moves, game.headers, pos);
+  const me = meOf(game.headers);
+  const sum = summarize(game, plies, acc, me);
+  if (me !== null) { recordGame(game, plies, acc, me, sum); collectMistakes(game, plies, me); }
+  return { game, plies, acc, sum, me };
+}
+
+async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null } = {}) {
   stopPlay();
   let game;
   try { game = loadGame(pgn); } catch (e) { toast(e.message); return; }
@@ -1159,12 +1188,9 @@ async function analyse(pgn, quiet = false) {
   }
   const { plies, acc } = classifyAll(game.boards, game.moves, game.headers, pos);
   // Partiet visas från det kända kontots sida; dina egna konton går före om båda spelarna är kända.
-  const lower = a => a.map(x => x.toLowerCase());
-  const mine = lower(activeAccounts()), known = lower(knownAccounts());
-  const w = (game.headers.White || '').toLowerCase(), b = (game.headers.Black || '').toLowerCase();
-  const me = mine.includes(w) ? true : mine.includes(b) ? false : known.includes(w) ? true : known.includes(b) ? false : null;
+  const me = meOf(game.headers) ?? meHint;
   overlay(null);
-  Object.assign(S, { game, plies, acc, me, sum: summarize(game, plies, acc, me), ply: 0, flipped: me === false,
+  Object.assign(S, { game, plies, acc, me, sum: summarize(game, plies, acc, me), ply: Math.max(0, Math.min(game.moves.length, ply)), flipped: me === false,
     explainOpen: false, step: 'move', star: false, notice: null, replay: null, variation: null, retry: null, cache: {} });
   store.set('last', pgn);
   if (me !== null) { recordGame(game, plies, acc, me, S.sum); collectMistakes(game, plies, me); }
@@ -1226,20 +1252,31 @@ function drawTrain(anim) {
   const a = act(), v = a.view();
   // Ljudet: ditt drag om det nu är motståndarens tur.
   draw(v.board, { mine: v.board.turn !== a.userColor, ...v, anim });
+  // Medan du tittar bakåt i ett coachparti: tonad ram och en skylt med var du är.
+  boardEl.classList.toggle('viewing', !!v.viewTag);
+  let tag = boardEl.querySelector('.viewtag');
+  if (!v.viewTag) { if (tag) tag.remove(); return; }
+  if (!tag) { tag = document.createElement('div'); tag.className = 'viewtag'; boardEl.appendChild(tag); }
+  const { k, n, fresh } = v.viewTag;
+  tag.innerHTML = `<span>Drag <b>${k}</b> av ${n}</span>${fresh > 0 ? `<span class="new">${fresh === 1 ? 'nytt drag' : fresh + ' nya drag'}</span>` : ''}`;
 }
 
 function trainPanel(keepScroll) {
   const a = act();
   const title = S.tab === 'coach' ? 'Spela med coach' : TRAIN_NAMES[a.mode] || 'Träning';
   header(title);
-  const cp = a.evalCp ? a.evalCp() : null;
   const strip = a.stripHtml ? a.stripHtml() : '';
+  const players = a.playersHtml ? a.playersHtml() : null;
+  $('app').classList.toggle('players', !!players);
+  if (players) {
+    if ($('pbar-top').dataset.h !== players.top) { $('pbar-top').dataset.h = players.top; $('pbar-top').innerHTML = players.top; }
+    if ($('pbar-bot').dataset.h !== players.bot) { $('pbar-bot').dataset.h = players.bot; $('pbar-bot').innerHTML = players.bot; }
+  }
   // I ett coachparti syns dragraden från start, även tom, så att brädet inte krymper efter första draget.
-  layout({ board: a.boardShown(), evalbar: S.tab === 'coach' && !!a.cg, strip: !!strip || (S.tab === 'coach' && !!a.cg) });
-  if (S.tab === 'coach') setEval(cp);
-  setCoach(a.coachHtml());
-  if (strip || S.tab === 'coach') setStrip(strip, null);
-  $('captured').innerHTML = S.tab === 'coach' && a.cg ? capturedHtml(a.board, a.userColor) : '';
+  layout({ board: a.boardShown(), evalbar: false, strip: !!strip || !!players });
+  if (!players) setCoach(a.coachHtml());
+  if (strip || players) setStrip(strip, a.onStripPick ? k => a.onStripPick(k) : null);
+  $('captured').innerHTML = '';
   const panel = $('panel'), sc = $('scroll');
   const top = sc.scrollTop;
   panel.innerHTML = a.panelHtml();
@@ -1281,6 +1318,21 @@ function overlay(html, handlers = {}) {
   d.addEventListener('pointerup', e => e.stopPropagation());
   d.querySelectorAll('[data-ract]').forEach(b => { b.onclick = () => handlers[b.dataset.ract](); });
   boardEl.appendChild(d);
+}
+
+// Kort notis vid brädet (coachens kommentarer). Försvinner av sig själv; ms = 0 står kvar. text = null tar bort.
+let noticeTimer = null;
+function showNotice(text, { tone = '', ms = null, head = null } = {}) {
+  clearTimeout(noticeTimer);
+  boardEl.querySelectorAll('.notice').forEach(e => e.remove());
+  if (!text) return;
+  const d = document.createElement('div');
+  d.className = 'notice ' + tone;
+  d.setAttribute('role', 'status');
+  d.innerHTML = (head ? `<b>${esc(head)}</b>` : '') + esc(text);
+  boardEl.appendChild(d);
+  const life = ms ?? Math.min(6000, 2200 + text.length * 35);
+  if (life > 0) noticeTimer = setTimeout(() => { d.classList.add('out'); setTimeout(() => d.remove(), 300); }, life);
 }
 
 // Kort bekräftelse ovanpå brädet (bock och en stapel som töms) innan nästa pussel laddas. ms = 0 tar bort den.
@@ -1434,8 +1486,9 @@ function loadData() {
         analyse: (fen, ms) => getEngine().analyse(fen, ms),
         search: (fen, opts) => getEngine().search(fen, opts),
         batchAnalyse, chooseGames, analyseGames, myName, myRating, overlay, confirm: showConfirm, sound: k => sound.play(k),
+        notice: showNotice, analyseQuiet,
         players: () => {},
-        toReview: pgn => analyse(pgn),
+        toReview: (pgn, ply = 0) => analyse(pgn, false, { ply, me: coach && coach.cg ? coach.cg.user : null }),
       };
       trainer = new Trainer(base, { training, puzzles, themes });
       coach = new Coach(base, { training, puzzles, themes });
@@ -1447,6 +1500,8 @@ function loadData() {
 // Lämnar den vy som är öppen: stoppar klockor och pågående motoranrop i träningen.
 function leaveTab() {
   stopPlay();
+  if (S.tab === 'coach' && coach) coach.pause();
+  showNotice(null);
   if (act()) act().token++;
   if (trainer) trainer.stopClock();
   overlay(null);
@@ -1470,9 +1525,11 @@ async function openTab(tab, mode = null) {
   }
   if (tab === 'train') return trainer.setMode(mode || trainer.mode || 'plan');
   if (!coach.mode) return coach.setMode('coach');
+  coach.resume();
   render();
   if (coach.result) coach.showResult();
-  if (coach.cg && !coach.cg.over && !coach.cg.waiting) coach.nextTurn();
+  // Ett pågående motoranrop avbröts när fliken lämnades; turen startas om.
+  if (coach.cg && !coach.cg.over && !coach.cg.waiting) { coach.cg.thinking = false; coach.nextTurn(); }
 }
 
 function goBack() {
@@ -1491,13 +1548,22 @@ $('stripwrap').addEventListener('click', e => {
   const b = e.target.closest('[data-nav]');
   if (!b) return;
   const d = b.dataset.nav === 'next' ? 1 : -1;
-  if (S.tab !== 'review') { const st = $('strip'); st.scrollBy({ left: d * st.clientWidth * 0.7, behavior: 'smooth' }); return; }
+  if (S.tab !== 'review') {
+    if (act() && act().step && act().cg) return act().step(d);
+    const st = $('strip'); st.scrollBy({ left: d * st.clientWidth * 0.7, behavior: 'smooth' }); return;
+  }
   if (S.variation) return varStep(d);
   if (S.game && !S.retry) go(S.ply + d);
 });
 document.querySelectorAll('.sarrow').forEach(b => { b.innerHTML = svgIcon(b.dataset.nav); });
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input, textarea, select') || S.tab !== 'review' || !S.game || S.retry) return;
+  if (e.target.matches('input, textarea, select')) return;
+  if (S.tab === 'coach' && coach && coach.cg) {
+    const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (d) { e.preventDefault(); coach.step(d); }
+    return;
+  }
+  if (S.tab !== 'review' || !S.game || S.retry) return;
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (!d) return;
   if (S.variation) varStep(d); else go(S.ply + d);

@@ -689,11 +689,21 @@ export class Trainer {
   }
 
   // ----- statistik -----
+  // Resultat mot coachen per nivå (sparas av coachen efter varje parti).
+  coachRows() {
+    const res = Object.entries(store.get('coach_results', {})).sort((a, b) => +a[0] - +b[0]);
+    if (!res.length) return [];
+    return [['Mot coachen, per nivå', 'h'], ...res.map(([elo, r]) => {
+      const n = r.w + r.d + r.l;
+      return [`Nivå ${elo}: ${plural(r.w, 'vinst', 'vinster')}, ${plural(r.d, 'remi', 'remier')}, ${plural(r.l, 'förlust', 'förluster')} (${Math.round(100 * (r.w + r.d / 2) / n)} %)`, 'li'];
+    })];
+  }
+
   start_stats() {
     const hist = loadHistory();
     if (!hist.length) {
       this.setBubble('Ingen statistik än', 'Statistiken byggs av dina analyserade partier. Hämta ett parti i Partigranskning, eller analysera dina senaste partier på en gång.');
-      this.write([['Varje parti du analyserar sparas här: precision, misstag, faser och öppningar.', 'muted']]);
+      this.write([['Varje parti du analyserar sparas här: precision, misstag, faser och öppningar.', 'muted'], ...this.coachRows()]);
       this.setActions([['Välj partier att granska', () => this.pickAnalyse(), 'primary']]);
       return;
     }
@@ -763,6 +773,7 @@ export class Trainer {
       const w = cnt(rr, 'win'), d = cnt(rr, 'draw'), l = cnt(rr, 'loss');
       rows.push([`${name} som ${col === 'w' ? 'vit' : 'svart'}: ${plural(list.length, 'parti', 'partier')}, ${plural(w, 'vinst', 'vinster')}, ${plural(d, 'remi', 'remier')}, ${plural(l, 'förlust', 'förluster')}`, 'li']);
     }
+    rows.push(...this.coachRows());
     rows.push(['Senaste partierna', 'h']);
     for (const r of hist.slice(-8).reverse()) {
       const opp = r.color === 'w' ? r.black : r.white;
