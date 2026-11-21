@@ -110,11 +110,8 @@ export class Trainer {
     const b = this.board.pushed(move);
     this.board = b; this.last = move;
     this.arrows = arrows; this.rings = []; this.selected = null; this.badges = []; this.tints = {};
-    if (b.isCheckmate()) {
-      // Som på chess.com: röd # på den mattade kungen och en krona på vinnarens.
-      this.badges.push({ sq: b.king(b.turn), kind: 'mate' }, { sq: b.king(!b.turn), kind: 'winner' });
-      this.tints[b.king(b.turn)] = 'bad';
-    }
+    // Matt: den mattade kungens ruta glöder rött (ritas av brädet) och vinnarens kung får en krona.
+    if (b.isCheckmate()) this.badges.push({ sq: b.king(!b.turn), kind: 'winner' });
     this.host.redraw(move);
   }
   correct(move) { if (!this.board.isCheckmate()) this.mark(move.to, 'correct'); }
@@ -158,33 +155,48 @@ export class Trainer {
   }
 
   // ----- dagens pass -----
-  start_plan() {
+  // Dagens mål: [namn, gjort, mål, enhet, starta]. Ordningen är den som ger mest: dagens pussel, dina egna
+  // misstag (först missade gåvor), taktik, en öppningslinje och slutspel.
+  planGoals() {
     const day = this.state.days[today()] || {};
     let week = 0;
     for (let k = 0; k < 7; k++) week += (this.state.days[daysFromNow(-k)] || {}).endgames || 0;
-    const dueM = this.dueMistakes().length, dueG = this.dueMistakes(true).length;
+    const dueM = this.dueMistakes().length;
     const dailyDone = today() in (this.state.daily_done || {});
-    const goals = [['Dagens pussel', dailyDone ? 1 : 0, 1, 'pussel'], ['Taktik', day.puzzles || 0, 10, 'pussel'],
-      ['Missade gåvor', day.gifts || 0, Math.min(3, dueG), 'ställningar'],
-      ['Mina misstag', day.mistakes || 0, dueM ? Math.min(3, dueM) : 0, 'repetitioner'], ['Öppningar', day.lines || 0, 1, 'linje'],
-      ['Slutspel (i veckan)', week, 2, 'övningar']];
+    const mk = (day.mistakes || 0) + (day.gifts || 0);
+    return [['Dagens pussel', dailyDone ? 1 : 0, 1, 'pussel', () => this.openTactics('daily')],
+      ['Mina misstag', mk, dueM ? Math.min(3, dueM + mk) : 0, 'repetitioner', () => this.setMode('mistakes')],
+      ['Taktik', day.puzzles || 0, 10, 'pussel', () => this.openTactics('normal')],
+      ['Öppningar', day.lines || 0, 1, 'linje', () => this.setMode('openings')],
+      ['Slutspel (i veckan)', week, 2, 'övningar', () => this.setMode('endgames')]];
+  }
+  nextGoal() {
+    const g = this.planGoals().find(([, done, goal]) => goal > 0 && done < goal);
+    return g ? g[0].replace(' (i veckan)', '') : null;
+  }
+  continuePlan() {
+    const g = this.planGoals().find(([, done, goal]) => goal > 0 && done < goal);
+    if (g) g[4](); else this.setMode('plan');
+  }
+
+  start_plan() {
+    const goals = this.planGoals();
     const streak = this.streak();
     this.setBubble('Dagens pass', `Ungefär 30 minuter. Pusselrating: ${Math.round(this.state.puzzle_rating)}. `
       + (streak ? `Du har tränat ${streak} dag${streak !== 1 ? 'ar' : ''} i rad.` : 'Börja en ny svit idag!'));
     const rows = [['Att göra idag', 'h']];
     for (const [name, done, goal, unit] of goals) {
-      if (goal === 0) rows.push([`○  ${name}: inga att repetera just nu. Analysera fler partier för att fylla på.`, 'muted']);
+      if (goal === 0) rows.push([`○  ${name}: inga att repetera just nu. Granska fler partier för att fylla på.`, 'muted']);
       else if (done >= goal) rows.push([`✓  ${name}: ${done}/${goal} ${unit}`, 'done']);
       else rows.push([`○  ${name}: ${done}/${goal} ${unit}`, 'li']);
     }
     rows.push(['○  Spela ett långsamt parti (15|10) och gå igenom det i Partigranskning.', 'li']);
     rows.push(['Varför just det här?', 'h']);
     for (const r of this.D.plan_advice) rows.push([r, r.startsWith('  ') ? 'li' : null]);
-    rows.push(['Pjäser: "maestro" av sadsnake1 (CC BY-NC-SA 4.0). Pussel och öppningsnamn: Lichess databas (fri att använda). Motor: Stockfish (GPL).', 'muted']);
     this.write(rows);
-    const first = !dailyDone ? ['Dagens pussel', () => this.openTactics('daily'), 'primary'] : ['Börja med taktik', () => this.openTactics('normal'), 'primary'];
-    this.setActions([first, ['🎁 Missade gåvor', () => this.setMode('gifts')], ['Mina misstag', () => this.setMode('mistakes')],
-      ['Lektioner', () => this.setMode('lessons')]]);
+    const next = goals.find(([, done, goal]) => goal > 0 && done < goal);
+    this.setActions(next ? [[`Fortsätt: ${next[0].replace(' (i veckan)', '')}`, next[4], 'primary']]
+      : [['Klart för idag! Fler pussel', () => this.openTactics('normal'), 'primary']]);
   }
 
   // ----- taktik -----

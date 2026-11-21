@@ -9,27 +9,22 @@ import { recordGame, collectMistakes, knownAccounts, activeAccounts, reviewedKey
 import { Trainer } from './train.js';
 import { Coach } from './coach_play.js';
 import { svgIcon, iconFor } from './icons.js';
+import { badge, glyph } from './badges.js';
+import * as sound from './sound.js';
+import { prefs, setPref, apply as applyPrefs, onChange as onPrefs, THEMES, PIECE_SETS, SPEEDS, pieceUrl, pieceCode, preloadPieces } from './prefs.js';
+import { CLASS_SYM, CLASS_COLOR, icon, fig } from './marks.js';
 
-const CLASS_STYLE = {
-  brilliant: ['#26c2a3', '!!'], great: ['#749bbf', '!'], best: ['#81b64c', '★'], excellent: ['#81b64c', '👍'],
-  good: ['#95b776', '✓'], book: ['#d5a47d', '≡'], inaccuracy: ['#f7c631', '?!'], mistake: ['#ffa459', '?'],
-  miss: ['#ff7769', '✕'], blunder: ['#fa412d', '??'], forced: ['#97958f', '→'],
-};
 const STRIP_BADGES = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
-const STRIP_COLOR = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 const BIG_MISTAKES = ['mistake', 'blunder', 'miss'];
-const ARROW = { best: 'rgba(150,190,70,.85)', threat: 'rgba(250,65,45,.8)', move: 'rgba(255,170,0,.85)', hint: 'rgba(150,196,106,.75)' };
+const ARROW = { best: 'rgba(129,182,76,.88)', threat: 'rgba(229,72,52,.82)', move: 'rgba(240,170,40,.88)', hint: 'rgba(90,165,230,.85)' };
 const MS_PER_POS = 250;
 
 const $ = id => document.getElementById(id);
+const WIDE = matchMedia('(min-width: 820px) and (min-aspect-ratio: 1/1)');
+WIDE.addEventListener?.('change', () => requestAnimationFrame(fitBoard));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const icon = cls => `<span class="icon" style="background:${CLASS_STYLE[cls][0]}">${CLASS_STYLE[cls][1]}</span>`;
-// Pjäsbokstaven blir en symbol, som i chess.com:s dragrad. ︎ hindrar iOS från att rita den som emoji.
-const GLYPH = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
-const fig = san => (GLYPH[san[0]] ? GLYPH[san[0]] + '︎' + san.slice(1) : san);
 const evalText = cp => fmtEval(cp).replace('.', ',').replace('-', '−');
 
-const TRAIN_BADGES = { correct: ['#81b64c', '✓'], wrong: ['#fa412d', '✕'], mate: ['#fa412d', '#'], winner: ['#81b64c', '♔'], resign: ['#fa412d', '⚑'] };
 const S = {
   tab: 'home', game: null, plies: null, acc: null, sum: null, me: null, ply: 0, flipped: false, view: 'empty',
   explainOpen: false, step: 'move', showBest: false, variation: null, retry: null, playing: null, cache: {},
@@ -39,38 +34,49 @@ const getEngine = () => (engine ||= new Engine());
 
 // ---- Brädet ---------------------------------------------------------------------
 
+// Brädet i lager: texturen (bgimg), rutmarkeringar (sq), koordinater, pjäser, pilar och märken.
 const boardEl = $('board');
+const bgEl = document.createElement('div');
+bgEl.className = 'bgimg';
+boardEl.appendChild(bgEl);
 const squares = [];
 for (let s = 0; s < 64; s++) {
   const d = document.createElement('div');
-  d.className = 'sq ' + ((fileOf(s) + rankOf(s)) % 2 ? 'l' : 'd');
+  d.className = 'sq';
   boardEl.appendChild(d);
   squares.push(d);
 }
+const coordEl = document.createElement('div');
+coordEl.className = 'coords';
+boardEl.appendChild(coordEl);
 const pieceLayer = document.createElement('div');
 boardEl.appendChild(pieceLayer);
 const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
 svg.setAttribute('viewBox', '0 0 800 800');
+svg.setAttribute('class', 'arrows');
 boardEl.appendChild(svg);
 
 let FLIP = false;
 const xy = s => (FLIP ? [7 - fileOf(s), rankOf(s)] : [fileOf(s), 7 - rankOf(s)]);
-const pieceImg = p => `pieces/${'_pnbrqk'[p.type]}${p.color ? 'l' : 'd'}.svg`;
-// Alla pjäsbilder laddas och avkodas direkt vid start, så att de finns färdiga när brädet ritas.
-const PRELOAD = [];
-for (const t of 'pnbrqk') for (const c of 'ld') { const im = new Image(); im.src = `pieces/${t}${c}.svg`; im.decode?.().catch(() => {}); PRELOAD.push(im); }
+const pieceImg = p => pieceUrl(p.type, p.color);
+const isLightSq = s => (fileOf(s) + rankOf(s)) % 2 === 1;
+preloadPieces();
 
 function placeSquares() {
   for (let s = 0; s < 64; s++) {
     const [x, y] = xy(s);
-    const d = squares[s];
-    d.style.left = x * 12.5 + '%';
-    d.style.top = y * 12.5 + '%';
-    let c = '';
-    if (y === 7) c += `<span class="coord f">${'abcdefgh'[fileOf(s)]}</span>`;
-    if (x === 0) c += `<span class="coord r">${rankOf(s) + 1}</span>`;
-    d.innerHTML = c;
+    squares[s].style.left = x * 12.5 + '%';
+    squares[s].style.top = y * 12.5 + '%';
   }
+  // Siffror i vänstra kolumnen, bokstäver i nedersta raden; färgen beror på rutans färg (bra kontrast på alla teman).
+  let c = '';
+  for (let s = 0; s < 64; s++) {
+    const [x, y] = xy(s), cls = isLightSq(s) ? 'l' : 'd';
+    if (x === 0) c += `<span class="r ${cls}" style="top:${y * 12.5}%">${rankOf(s) + 1}</span>`;
+    if (y === 7) c += `<span class="f ${cls}" style="left:${x * 12.5}%">${'abcdefgh'[fileOf(s)]}</span>`;
+  }
+  coordEl.innerHTML = c;
+  bgEl.classList.toggle('flipped', FLIP);
 }
 
 function arrowPath(from, to) {
@@ -83,31 +89,44 @@ function arrowPath(from, to) {
 }
 
 // opts: last (Move), lastCls (färgar senaste draget efter klassen), badge {sq, cls}, badges [{sq, kind}],
-// arrows [{from,to,kind}], tints {sq: 'good'|'bad'|'hint'}, anim (Move), sel, dots, flipped
+// arrows [{from,to,kind}], tints {sq: 'good'|'bad'|'hint'}, anim (Move), sel, dots, flipped,
+// sound (false = tyst), mine (true = ditt drag, annars motståndarens ljud)
 function draw(board, opts = {}) {
   const flip = opts.flipped ?? S.flipped;
   if (flip !== FLIP) { FLIP = flip; placeSquares(); }
   const tints = opts.tints || {};
-  const lastColor = opts.lastCls && CLASS_STYLE[opts.lastCls] ? CLASS_STYLE[opts.lastCls][0] : null;
+  const lastColor = opts.lastCls && CLASS_COLOR[opts.lastCls] ? CLASS_COLOR[opts.lastCls] : null;
+  // Schack: kungens ruta får en röd glöd (starkare vid matt). Ingen ring, inget tecken.
+  const chk = board.isCheck() ? board.king(board.turn) : -1, mate = chk >= 0 && board.isCheckmate();
   for (let s = 0; s < 64; s++) {
     const d = squares[s];
-    d.classList.remove('hl', 'good', 'bad', 'sel', 'hint');
-    d.querySelectorAll('.dot,.ring,.tint').forEach(e => e.remove());
-    if (opts.last && (opts.last.from === s || opts.last.to === s)) {
-      if (lastColor) {
-        const t = document.createElement('div');
-        t.className = 'tint';
-        t.style.background = lastColor;
-        d.appendChild(t);
-      } else d.classList.add('hl');
+    // Bara det som ändrats skrivs om, så att animationer (t.ex. schackglöden) inte startar om vid varje ritning.
+    let cls = 'sq';
+    if (opts.last && (opts.last.from === s || opts.last.to === s) && !lastColor) cls += ' hl';
+    if (tints[s]) cls += ' ' + tints[s];
+    if (opts.sel === s) cls += ' sel';
+    if (s === chk) cls += mate ? ' mate' : ' check';
+    if (d.className !== cls) d.className = cls;
+    const mark = opts.dots && opts.dots.has(s) ? (board.pieceAt(s) ? 'ring' : 'dot') : '';
+    const tint = opts.last && (opts.last.from === s || opts.last.to === s) && lastColor ? lastColor : '';
+    const want = mark + '|' + tint;
+    if (d.dataset.m !== want) {
+      d.dataset.m = want;
+      d.innerHTML = (tint ? `<div class="tint" style="background:${tint}"></div>` : '') + (mark ? `<div class="${mark}"></div>` : '');
     }
-    if (tints[s]) d.classList.add(tints[s]);
-    if (opts.sel === s) d.classList.add('sel');
-    if (opts.dots && opts.dots.has(s)) {
-      const m = document.createElement('div');
-      m.className = board.pieceAt(s) ? 'ring' : 'dot';
-      d.appendChild(m);
-    }
+  }
+  // Ljud för draget som animeras: avgörs innan pjäserna flyttas (slag syns på att rutan var upptagen).
+  if (opts.anim && opts.sound !== false) {
+    const m = opts.anim, taken = [...pieceLayer.children].some(el => +el.dataset.sq === m.to && !el.classList.contains('drag'));
+    const p = board.pieceAt(m.to);
+    let kind;
+    if (board.isCheckmate()) kind = 'mate';
+    else if (board.isCheck()) kind = 'move-check';
+    else if (m.promotion) kind = 'promote';
+    else if (p && p.type === 6 && Math.abs(fileOf(m.from) - fileOf(m.to)) === 2) kind = 'castle';
+    else if (taken || (p && p.type === PAWN && fileOf(m.from) !== fileOf(m.to))) kind = 'capture'; // bonde snett = slag, även en passant
+    else kind = opts.mine === false ? 'move-opponent' : 'move-self';
+    sound.play(kind);
   }
   // Pjäserna återanvänds mellan ritningarna i stället för att skapas om. Annars laddas bilderna om och
   // brädet blinkar till på mobilen varje gång ett drag görs. En pjäs som flyttat glider till sin nya ruta.
@@ -147,29 +166,45 @@ function draw(board, opts = {}) {
     if (!el) el = [...old.values()].find(e => !used.has(e) && e.dataset.p === img && !wanted.has(+e.dataset.sq)) || null;
     if (el) { place(el, s); continue; }
     el = document.createElement('div');
-    el.className = 'pc';
+    el.className = 'pc' + (s === animTo || !old.size ? '' : ' enter');
     el.dataset.p = img;
+    el.dataset.c = sq[s].color ? 'w' : 'b';
     el.innerHTML = `<img src="${img}" alt="" draggable="false">`;
     pieceLayer.appendChild(el);
     place(el, s, s === animTo ? opts.anim.from : null);
   }
   for (const el of old.values()) if (!used.has(el)) el.remove();
   let html = '';
-  for (const a of opts.arrows || []) html += `<polygon points="${arrowPath(a.from, a.to)}" fill="${ARROW[a.kind]}"/>`;
-  svg.innerHTML = html;
-  boardEl.querySelectorAll('.badge').forEach(e => e.remove());
-  const badges = (opts.badges || []).map(b => ({ sq: b.sq, style: TRAIN_BADGES[b.kind] || CLASS_STYLE[b.kind] }));
-  if (opts.badge && CLASS_STYLE[opts.badge.cls]) badges.push({ sq: opts.badge.sq, style: CLASS_STYLE[opts.badge.cls] });
-  for (const { sq, style } of badges) {
-    if (sq === undefined || !style) continue;
-    const [x, y] = xy(sq);
+  for (const a of opts.arrows || []) html += `<polygon points="${arrowPath(a.from, a.to)}" fill="${ARROW[a.kind] || ARROW.best}"/>`;
+  if (svg.dataset.h !== html) { svg.dataset.h = html; svg.innerHTML = html; }
+  // Märkena: samma SVG-ikoner som i listorna, inne i rutans övre högra hörn (klipps aldrig vid kanten).
+  // Ett märke som redan står på samma ruta ritas inte om, så att det inte poppar in igen vid varje ritning.
+  const badges = (opts.badges || []).map(b => ({ sq: b.sq, cls: b.kind }));
+  if (opts.badge && CLASS_SYM[opts.badge.cls]) badges.push({ sq: opts.badge.sq, cls: opts.badge.cls });
+  const keep = new Set();
+  for (const { sq: bs, cls } of badges) {
+    if (bs === undefined || bs === null || !CLASS_SYM[cls]) continue;
+    const [x, y] = xy(bs);
+    const key = `${bs}:${cls}:${x}:${y}`;
+    keep.add(key);
+    if (boardEl.querySelector(`.badge[data-k="${key}"]`)) continue;
     const b = document.createElement('div');
-    b.className = 'badge';
-    b.style.left = (x + 1) * 12.5 + '%';
-    b.style.top = y * 12.5 + '%';
-    b.style.background = style[0];
-    b.textContent = style[1];
+    b.className = `badge c-${cls}`;
+    b.dataset.k = key;
+    b.style.left = `calc(${(x + 1) * 12.5}% - 5.4% - .45%)`;
+    b.style.top = `calc(${y * 12.5}% + .45%)`;
+    b.innerHTML = glyph(CLASS_SYM[cls]);
     boardEl.appendChild(b);
+  }
+  boardEl.querySelectorAll('.badge').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
+}
+
+// Pjäsuppsättningen byttes: alla pjäsbilder byts direkt (de är redan laddade).
+function refreshPieces() {
+  for (const el of pieceLayer.children) {
+    const code = el.dataset.c + el.dataset.p.split('/').pop().slice(1, 2);
+    el.dataset.p = pieceCode(code);
+    el.querySelector('img').src = el.dataset.p;
   }
 }
 
@@ -214,17 +249,26 @@ function fitBoard() {
     return el.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
   };
   // Rader i panelen med klassen fit (t.ex. öppningsnamnet under ett coachparti) ska också synas utan scroll.
-  const others = ['evalh', 'coachbox', 'captured', 'stripwrap'].reduce((sum, id) => sum + outer($(id)), 0)
-    + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0)
+  const stageOnly = ['evalh', 'coachbox', 'pbar-top', 'pbar-bot', 'captured', 'stripwrap'].reduce((sum, id) => sum + outer($(id)), 0)
     + (app.classList.contains('nostrip') ? 8 : 0);
-  const size = Math.floor(Math.min(sc.clientWidth, Math.max(220, sc.clientHeight - others - 4)));
+  let size;
+  if (WIDE.matches) {
+    // Brett fönster: brädet till vänster och panelen till höger, som en enhet mitt i fönstret.
+    const head = $('h-title').parentElement.offsetHeight;
+    size = Math.floor(Math.min(app.clientWidth - 400 - 28 - 48, Math.max(260, app.clientHeight - head - stageOnly - 24)));
+  } else {
+    const others = stageOnly + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0);
+    size = Math.floor(Math.min(sc.clientWidth, Math.max(220, sc.clientHeight - others - 4)));
+  }
   if (boardEl.style.width !== size + 'px') boardEl.style.width = size + 'px';
+  $('stage').style.width = WIDE.matches ? size + 'px' : '';
   fitOptional();
   fitBubbles();
 }
 
 // Panelinnehåll med klassen optional visas bara om det får plats helt, annars syns en halvt avklippt rad.
 function fitOptional() {
+  if (WIDE.matches) { $('panel').querySelectorAll('.optional').forEach(el => { el.hidden = false; }); return; }
   const limit = $('scroll').getBoundingClientRect().bottom;
   for (const el of $('panel').querySelectorAll('.optional')) {
     el.hidden = false;
@@ -245,12 +289,12 @@ function fitBubbles() {
   if (one && used() > room) one.classList.add('tight');
 }
 
-const AVATAR = '<div class="avatar"><img src="pieces/nl.svg" alt=""></div>';
+const avatar = () => `<div class="avatar"><img src="${pieceCode('wN')}" alt=""></div>`;
 function bubbleHtml(head, txt, ev = null, tone = '') {
   const pill = ev === null || ev === undefined ? '' : `<span class="ev${ev < 0 ? ' neg' : ''}">${evalText(ev)}</span>`;
   return `<div class="bubble ${tone}">${head ? `<div class="head">${head}${pill}</div>` : ''}${txt ? `<div class="txt">${txt}</div>` : ''}</div>`;
 }
-function setCoach(bubbles) { $('coachbox').innerHTML = `${AVATAR}<div class="bubbles">${bubbles}</div>`; fitBubbles(); }
+function setCoach(bubbles) { $('coachbox').innerHTML = `${avatar()}<div class="bubbles">${bubbles}</div>`; fitBubbles(); }
 
 // items: {label, fn, primary, danger, icon, disabled, on} eller {ask: text}
 function setBar(items) {
@@ -274,32 +318,168 @@ function setBar(items) {
 
 // ---- Startsidan --------------------------------------------------------------------
 
-const HOME_TILES = [['plan', '📅', 'Dagens pass', 'Ett pass på ungefär 30 minuter'], ['tactics', '🧩', 'Pussel', 'Taktik på din nivå'],
-  ['rush', '⚡', 'Pussel Rush', 'Så många du hinner'], ['lessons', '📘', 'Lektioner', 'Lär dig ett mönster i taget'],
-  ['patterns', '🎯', 'Vanliga fel', 'Det du missar oftast'], ['mistakes', '🔁', 'Mina misstag', 'Repetera dina egna fel'],
-  ['gifts', '🎁', 'Missade gåvor', 'Vinster du inte såg'],
-  ['openings', '📖', 'Öppningar', 'Lär dig dina linjer'], ['endgames', '♔', 'Slutspel', 'Matta och vinn slutspel'],
-  ['stats', '📈', 'Statistik', 'Hur det går över tid']];
+// Övningarna i Träning, grupperade efter syfte. [läge, ikon, färg, namn, undertext]
+const TRAIN_GROUPS = [
+  ['Träna taktik', [['tactics', 'puzzle', '#5b8bb0', 'Pussel', 'Taktik på din nivå'], ['rush', 'bolt', '#d08a2a', 'Pussel Rush', 'Så många du hinner'],
+    ['patterns', 'target', '#b8534a', 'Vanliga fel', 'Mönster du missar oftast']]],
+  ['Lär av mina partier', [['mistakes', 'repeat', '#ca5a3a', 'Mina misstag', 'Dina fel och missade gåvor'], ['stats', 'chart', '#4b8a87', 'Statistik', 'Framsteg över tid']]],
+  ['Lära sig', [['lessons', 'book', '#7a6aa8', 'Lektioner', 'Ett mönster i taget'], ['openings', 'list', '#a88865', 'Öppningar', 'Dina linjer, drag för drag'],
+    ['endgames', 'crown', '#6d7789', 'Slutspel', 'Matta och vinn slutspel']]],
+];
+const TRAIN_NAMES = Object.fromEntries(TRAIN_GROUPS.flatMap(([, items]) => items.map(([k, , , name]) => [k, name])).concat([['plan', 'Dagens pass'], ['gifts', 'Missade gåvor']]));
+
+// Bottenmenyn på startsidorna: Start, Granska, Coach och Träning.
+function setTabbar(active) {
+  const tb = $('tabbar');
+  tb.hidden = !active;
+  if (!active) return;
+  const items = [['start', 'home', 'Start'], ['review', 'review', 'Granska'], ['coach', 'knight', 'Coach'], ['train', 'target', 'Träning']];
+  tb.innerHTML = items.map(([k, ic, label]) => `<button data-tab="${k}" class="${k === active ? 'on' : ''}">${svgIcon(ic)}<span>${label}</span></button>`).join('');
+  tb.querySelectorAll('[data-tab]').forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.tab;
+      if (k === 'start' || k === 'train') { S.hub = k; openTab('home'); }
+      else if (k === 'review') (S.game ? openTab('review') : openFetch());
+      else openTab('coach');
+    };
+  });
+}
 
 function renderHome() {
-  header('Schackreview', { back: false, right: [{ icon: 'search', label: 'Hämta parti', fn: openFetch }] });
-  const h = S.game ? S.game.headers : null;
-  const last = h ? `${esc(h.White || 'Vit')} mot ${esc(h.Black || 'Svart')}` : 'Hämta ett parti från chess.com';
-  let html = `<button class="hero" id="h-review"><span class="hi" style="background:#81b64c">★</span><div><b>Partigranskning</b><span>${last}</span></div></button>`;
-  html += `<button class="hero" id="h-coach"><span class="hi" style="background:#5d8a32"><img src="pieces/nl.svg" alt="" style="width:40px"></span><div><b>Spela med coach</b><span>Ett parti med tips och förklaringar</span></div></button>`;
-  if (S.game) html += `<button class="hero" id="h-fetch"><span class="hi" style="background:#3c3a37">🔍</span><div><b>Hämta nytt parti</b><span>Välj bland dina senaste partier</span></div></button>`;
-  const mine = activeAccounts();
-  html += `<button class="acct" id="h-acct"><span>Träningen anpassas efter</span><b>${mine.length ? esc(mine.join(', ')) : 'inget konto valt'}</b><i>›</i></button>`;
-  html += '<h2>Träning</h2><div class="tiles">' + HOME_TILES.map(([k, ic, name, sub]) => `<button class="tile" data-m="${k}"><span class="ti">${ic}</span><b>${name}</b><span>${sub}</span></button>`).join('') + '</div>';
+  const hub = S.hub || 'start';
+  header(hub === 'train' ? 'Träning' : 'Schackreview', { back: false, right: [
+    ...(hub === 'start' ? [{ icon: 'search', label: 'Hämta parti', fn: openFetch }] : []), { icon: 'gear', label: 'Inställningar', fn: openSettings }] });
   const home = $('home');
-  home.innerHTML = html;
-  $('h-review').onclick = () => (S.game ? openTab('review') : openFetch());
-  $('h-coach').onclick = () => openTab('coach');
-  $('h-acct').onclick = openAccounts;
-  if ($('h-fetch')) $('h-fetch').onclick = openFetch;
+  home.innerHTML = hub === 'train' ? trainHubHtml() : startHubHtml();
+  const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
+  on('h-review', () => (S.game ? openTab('review') : openFetch()));
+  on('h-coach', () => openTab('coach'));
+  on('h-acct', openAccounts);
+  on('h-fetch', openFetch);
+  on('h-train', () => { S.hub = 'train'; renderHome(); });
+  on('h-plan', () => openTab('train', 'plan'));
   home.querySelectorAll('[data-m]').forEach(e => { e.onclick = () => openTab('train', e.dataset.m); });
   $('bar').innerHTML = '';
+  setTabbar(hub);
+  if (hub === 'train' && !trainer) loadData().then(() => { if (S.tab === 'home' && S.hub === 'train') renderHome(); });
 }
+
+function startHubHtml() {
+  const h = S.game ? S.game.headers : null;
+  const last = h ? `${esc(h.White || 'Vit')} mot ${esc(h.Black || 'Svart')}` : 'Hämta ett parti från chess.com';
+  const chev = svgIcon('chev', 'chev');
+  let html = `<button class="hero" id="h-review"><span class="hi" style="background:var(--accent)">${svgIcon('review')}</span><div><b>Partigranskning</b><span>${last}</span></div>${chev}</button>`;
+  html += `<button class="hero" id="h-coach" style="animation-delay:40ms"><span class="hi" style="background:linear-gradient(160deg,#6a9a3c,#34521f)"><img src="${pieceCode('wN')}" alt=""></span><div><b>Spela med coach</b><span>${esc(coachSub())}</span></div>${chev}</button>`;
+  html += `<button class="hero" id="h-fetch" style="animation-delay:80ms"><span class="hi" style="background:var(--surface-3);color:var(--fg)">${svgIcon('search')}</span><div><b>Hämta parti</b><span>Dina senaste partier från chess.com, eller klistra in PGN</span></div>${chev}</button>`;
+  html += `<button class="hero" id="h-train" style="animation-delay:120ms"><span class="hi" style="background:#5b8bb0">${svgIcon('target')}</span><div><b>Träning</b><span>${esc(trainSub())}</span></div>${chev}</button>`;
+  const mine = activeAccounts();
+  html += `<button class="acct" id="h-acct"><span>Träningen anpassas efter</span><b>${mine.length ? esc(mine.join(', ')) : 'inget konto valt'}</b>${svgIcon('chev')}</button>`;
+  return html;
+}
+
+function coachSub() {
+  const c = store.get('coach_prefs', null);
+  return c && c.elo ? `Senast: nivå ${c.elo}${c.tc && c.tc !== 'none' ? ', ' + c.tc.replace('+', ' + ') : ''}` : 'Ett parti mot coachen på din nivå';
+}
+function trainSub() {
+  const st = store.get('traning', {});
+  return `Pusselrating ${Math.round(st.puzzle_rating || 600)}` + (streakDays(st) ? ` · ${streakDays(st)} dagar i rad` : '');
+}
+function streakDays(st) {
+  const days = st.days || {};
+  let n = 0;
+  const d = new Date(), key = () => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (!days[key()]) d.setDate(d.getDate() - 1);
+  while (days[key()]) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+
+// Träningsnavet: ett stort huvudval (Dagens pass), framstegen direkt synliga och några få kort per syfte.
+function trainHubHtml() {
+  const st = store.get('traning', {});
+  const nextUp = trainer ? trainer.nextGoal() : null;
+  const streak = streakDays(st);
+  const due = trainer ? trainer.dueMistakes().length : null;
+  let html = `<button class="hero big" id="h-plan"><span class="hi">${svgIcon('play')}</span><div><b>${nextUp ? 'Fortsätt träna' : 'Dagens pass'}</b>`
+    + `<span>${esc(nextUp ? `Nästa: ${nextUp}` : 'Ett pass på ungefär 30 minuter, anpassat efter dina partier')}</span></div>${svgIcon('chev', 'chev')}</button>`;
+  html += `<div class="stats3"><div class="stat"><b>${Math.round(st.puzzle_rating || 600)}</b><span>Pusselrating</span></div>`
+    + `<div class="stat"><b>${streak}</b><span>${streak === 1 ? 'dag i rad' : 'dagar i rad'}</span></div>`
+    + `<div class="stat"><b>${due ?? '–'}</b><span>misstag att repetera</span></div></div>`;
+  let delay = 0;
+  for (const [title, items] of TRAIN_GROUPS) {
+    html += `<h2>${esc(title)}</h2><div class="tiles">`;
+    for (const [k, ic, color, name, sub] of items) {
+      const badgeTxt = k === 'mistakes' && due ? `<span class="due">${due} idag</span>` : '';
+      html += `<button class="tile" data-m="${k}" style="animation-delay:${delay += 25}ms"><span class="ti" style="background:${color}">${svgIcon(ic)}</span><b>${name}</b><span>${sub}</span>${badgeTxt}</button>`;
+    }
+    html += '</div>';
+  }
+  return html;
+}
+
+// ---- Inställningar ------------------------------------------------------------------
+
+function openSettings(section = null) {
+  const P = prefs();
+  const seg = (key, opts) => `<div class="seg" data-pref="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const sw = (key, on) => `<label class="sw"><input type="checkbox" data-pref-sw="${key}"${on ? ' checked' : ''}><span></span></label>`;
+  const themes = THEMES.map(t => `<button data-theme="${t.key}" class="${P.theme === t.key ? 'on' : ''}"><i style="background-image:url('${t.img}')"></i>${t.name}</button>`).join('');
+  const sets = PIECE_SETS.map(s => `<button data-pieces="${s.key}" class="${P.pieces === s.key ? 'on' : ''}"><span class="prev">${['wK', 'wQ', 'bN', 'bP'].map(c => `<img src="${pieceCode(c, s.key)}" alt="">`).join('')}</span>${s.name}<small>${esc(s.by)} · ${s.lic}</small></button>`).join('');
+  const packs = sound.PACKS.map(p => `<option value="${p.key}"${P.pack === p.key ? ' selected' : ''}>${esc(p.name)}</option>`).join('');
+  sheet('Inställningar', `
+    <div class="set-h">Brädet</div><div class="themes">${themes}</div>
+    <div class="set-h">Pjäser</div><div class="psets">${sets}</div>
+    <div class="set-h">Ljud</div>
+    <div class="setlist">
+      <div class="setrow"><b>Dragljud</b>${sw('sound', P.sound)}</div>
+      <div class="setrow"><b>Ljudpaket</b><select class="field" id="s-pack" style="width:auto;height:40px;font-size:14.5px">${packs}</select></div>
+      <div class="setrow"><b>Volym</b><input type="range" class="vol" id="s-vol" min="0" max="100" value="${Math.round(P.volume * 100)}" style="--p:${Math.round(P.volume * 100)}%"></div>
+      <div class="setrow"><span><b>Testa</b><small>Drag, slag, rockad, schack, matt</small></span><button class="btn small" id="s-test">${svgIcon('sound')}Spela</button></div>
+    </div>
+    <div class="set-h">Visning</div>
+    <div class="setlist">
+      <div class="setrow"><b>Färgtema</b>${seg('scheme', [['auto', 'Auto'], ['dark', 'Mörkt'], ['light', 'Ljust']])}</div>
+      <div class="setrow"><b>Koordinater</b>${sw('coords', P.coords)}</div>
+    </div>
+    <div class="set-h">Granskning</div>
+    <div class="setlist">
+      <div class="setrow"><span><b>Tempo för Nästa misstag</b><small>Hur fort partiet spelas fram</small></span>${seg('replay', [['fast', 'Snabbt'], ['normal', 'Normalt'], ['slow', 'Lugnt']])}</div>
+    </div>
+    <div class="set-h" id="s-about">Om och licenser</div>
+    <div class="lic">${licensesHtml()}</div>`);
+  const body = $('sheet-body');
+  body.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { setPref('theme', b.dataset.theme); body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
+  body.querySelectorAll('[data-pieces]').forEach(b => {
+    b.onclick = async () => {
+      body.querySelectorAll('[data-pieces]').forEach(x => x.classList.toggle('on', x === b));
+      await preloadPieces(b.dataset.pieces);
+      setPref('pieces', b.dataset.pieces);
+    };
+  });
+  body.querySelectorAll('[data-pref]').forEach(g => g.querySelectorAll('button').forEach(b => {
+    b.onclick = () => { setPref(g.dataset.pref, b.dataset.v); g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+  }));
+  body.querySelectorAll('[data-pref-sw]').forEach(c => { c.onchange = () => setPref(c.dataset.prefSw, c.checked); });
+  $('s-pack').onchange = e => { setPref('pack', e.target.value); setTimeout(() => sound.play('move-self', true), 250); };
+  $('s-vol').oninput = e => { e.target.style.setProperty('--p', e.target.value + '%'); setPref('volume', +e.target.value / 100); };
+  $('s-vol').onchange = () => sound.play('move-self', true);
+  $('s-test').onclick = () => ['move-self', 'capture', 'castle', 'move-check', 'mate'].forEach((k, i) => setTimeout(() => sound.play(k, true), i * 420));
+  if (section === 'about') $('s-about').scrollIntoView();
+}
+
+function licensesHtml() {
+  return `<p>Schackreview är en privat hobbyapp. Allt räknas i webbläsaren och inga uppgifter skickas någonstans utom till chess.com när du hämtar partier.</p>
+    <p><b>Stockfish 18</b> (stockfish.js av Nathan Rugg), GPL-3.0. <b>chess.js</b> 1.4, BSD-2-Clause.</p>
+    <p><b>Pjäser</b> från Lichess: Cburnett (Colin M.L. Burnett) och Merida (Armando H. Marroquin), GPLv2+; Chessnut (Alexis Luengas), Apache 2.0; Rhosgfx (RhosGFX), CC0.</p>
+    <p><b>Ljud:</b> appens egna räknas fram i appen. Lichess-paketen SFX, Piano, NES och Futuristic är gjorda av Enigmahack, AGPLv3+.</p>
+    <p><b>Pussel och öppningsnamn:</b> Lichess databas (CC0). <b>Brädteman:</b> egna, räknade med brus.</p>
+    <p>Licenstexterna finns i appens mapp (README.md, pieces/LICENSES, sounds/lichess, js/*-LICENSE/COPYING).</p>`;
+}
+
+onPrefs(k => {
+  if (k === 'pieces') { refreshPieces(); if (S.tab === 'home') renderHome(); else render(); }
+  if (k === 'coords' || k === 'theme') fitBoard();
+});
 
 // ---- Granskningen ---------------------------------------------------------------
 
@@ -368,8 +548,8 @@ function stripHtml() {
     const b = S.game.boards[i];
     const num = b.turn ? `<span class="n">${b.fullmoveNumber}.</span>` : (i === 0 ? `<span class="n">${b.fullmoveNumber}…</span>` : '');
     const cls = S.plies[i].cls;
-    const col = STRIP_COLOR.has(cls) && cls !== 'great' && cls !== 'brilliant' ? ` style="color:${CLASS_STYLE[cls][0]}"` : '';
-    h += `${num}<div class="mv${S.ply === i + 1 ? ' cur' : ''}" data-ply="${i + 1}"${col}>${STRIP_BADGES.has(cls) ? icon(cls) : ''}${esc(fig(san))}</div>`;
+    const col = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? ' t-' + cls : '';
+    h += `${num}<div class="mv${S.ply === i + 1 ? ' cur' : ''}${col}" data-ply="${i + 1}">${STRIP_BADGES.has(cls) ? icon(cls) : ''}${esc(fig(san))}</div>`;
   });
   return h;
 }
@@ -410,11 +590,11 @@ function renderReview() {
   } else if (S.showBest && best) {
     const b = S.game.boards[i];
     const txt = esc(describeMove(b, best));
-    setCoach(bubbleHtml(`${icon('best')}<span class="t">${esc(fig(b.san(best)))} var bäst</span>`, txt.charAt(0).toUpperCase() + txt.slice(1) + '.', info.cp_before));
+    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class=\"t\">${esc(fig(b.san(best)))} var bäst</span>`, txt.charAt(0).toUpperCase() + txt.slice(1) + '.', info.cp_before));
   } else {
     const b = S.game.boards[i], mv = S.game.moves[i];
     const what = info.cls === 'book' && info.last_book ? 'sista bokdraget' : CLASS_SV[info.cls][0];
-    const head = `${icon(info.cls)}<span class="t">${esc(fig(S.game.sans[i]))} är ${what}</span>`;
+    const head = `${icon(info.cls, 'cbadge')}<span class=\"t\">${esc(fig(S.game.sans[i]))} är ${what}</span>`;
     setCoach(bubbleHtml(head, esc(shortLine(b, mv, info, S.me)), info.cp_after));
   }
   if (info && S.explainOpen) {
@@ -543,7 +723,7 @@ function renderRetry() {
     opts.last = move; opts.tints = { [move.to]: ok ? 'good' : 'bad' }; opts.anim = r.result.anim ? move : null; r.result.anim = false;
     opts.dots = null; opts.sel = null;
     if (thinking) { head = 'Kollar draget…'; txt = 'Stockfish tittar på ditt drag.'; items = [back]; } else {
-      head = ok ? `${icon('best')}<span class="t">Rätt!</span>` : `${icon('mistake')}<span class="t">Inte riktigt</span>`;
+      head = ok ? `${icon('best', 'cbadge')}<span class=\"t\">Rätt!</span>` : `${icon('mistake', 'cbadge')}<span class=\"t\">Inte riktigt</span>`;
       tone = ok ? 'good' : 'bad';
       txt = text;
       opts.badges = [{ sq: move.to, kind: ok ? 'correct' : 'wrong' }];
@@ -556,7 +736,7 @@ function renderRetry() {
     board = r.board.pushed(info.best);
     opts.last = info.best; opts.anim = r.solution === 'anim' ? info.best : null; r.solution = true;
     opts.arrows = []; opts.tints = { [info.best.to]: 'good' }; opts.dots = null; opts.sel = null;
-    head = `${icon('best')}<span class="t">Lösningen</span>`; txt = esc(fig(r.board.san(info.best))) + ': ' + esc(describeMove(r.board, info.best)) + '.';
+    head = `${icon('best', 'cbadge')}<span class=\"t\">Lösningen</span>`; txt = esc(fig(r.board.san(info.best))) + ': ' + esc(describeMove(r.board, info.best)) + '.';
     items = [{ label: 'Tillbaka till granskningen', primary: true, fn: back.fn }];
   }
   draw(board, opts);
@@ -674,7 +854,7 @@ function graphSvg() {
   let dots = '';
   S.plies.forEach((p, i) => {
     if (['inaccuracy', 'mistake', 'miss', 'blunder', 'great', 'brilliant'].includes(p.cls)) {
-      dots += `<circle cx="${((i + 1) * dx).toFixed(1)}" cy="${(h - pts[i + 1] / 100 * h).toFixed(1)}" r="5" fill="${CLASS_STYLE[p.cls][0]}"/>`;
+      dots += `<circle cx="${((i + 1) * dx).toFixed(1)}" cy="${(h - pts[i + 1] / 100 * h).toFixed(1)}" r="5" fill="${CLASS_COLOR[p.cls]}" stroke="#fff" stroke-width="1.5"/>`;
     }
   });
   return `<svg class="graph" id="graph" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
@@ -689,11 +869,11 @@ function renderSummary() {
   const won = c => (c ? res === '1-0' : res === '0-1');
   let t = `<div class="sum">${graphSvg()}`;
   t += `<div class="srow players"><div>Spelare</div>${[true, false].map(c => `<div class="who"><span class="nm">${name(c)}${S.me === c ? ' (du)' : ''}</span>`
-    + `<div class="pic${won(c) ? ' win' : ''}"><img src="pieces/k${c ? 'l' : 'd'}.svg" alt=""></div></div>`).join('')}</div>`;
+    + `<div class="pic${won(c) ? ' win' : ''}"><img src="${pieceCode(c ? 'wK' : 'bK')}" alt=""></div></div>`).join('')}</div>`;
   t += `<div class="srow boxes"><div>Precision</div><div class="box w">${S.acc.true?.toFixed(1) ?? '–'}</div><div class="box b">${S.acc.false?.toFixed(1) ?? '–'}</div></div>`;
   t += '<div class="sline"></div>';
   for (const cls of ORDER) {
-    const c = CLASS_STYLE[cls][0];
+    const c = CLASS_COLOR[cls];
     t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${c}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
       + `<div class="c" style="color:${c}">${s.counts.false[cls] || 0}</div></div>`;
   }
@@ -701,7 +881,7 @@ function renderSummary() {
   t += `<div class="srow boxes"><div>Partirating</div><div class="box w">${s.ratings.true ?? '–'}</div><div class="box b">${s.ratings.false ?? '–'}</div></div>`;
   t += '<div class="sline"></div>';
   for (const [k, label] of PHASES) {
-    const g = c => (s.phases[c][k] ? `<span class="icon" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:#6b6966">–</span>');
+    const g = c => (s.phases[c][k] ? `<span class="grade" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:#6b6966">–</span>');
     t += `<div class="srow phase"><div>${label}</div><div class="c">${g(true)}</div><div class="c">${g(false)}</div></div>`;
   }
   if (s.skills.length) {
@@ -748,6 +928,7 @@ document.addEventListener('click', e => {
   if (Date.now() - sheetClosed < 400 && !e.target.closest('#sheet')) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 $('sheet-close').onclick = closeSheet;
+$('sheet-close').innerHTML = svgIcon('close');
 $('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
 const parseNames = t => [...new Set(t.replace(/[;\s]+/g, ',').split(',').map(x => x.trim()).filter(Boolean))];
@@ -973,14 +1154,14 @@ let trainer = null, coach = null, dataLoading = null;
 const act = () => (S.tab === 'coach' ? coach : S.tab === 'train' ? trainer : null);
 
 function drawTrain(anim) {
-  const v = act().view();
-  draw(v.board, { ...v, anim });
+  const a = act(), v = a.view();
+  // Ljudet: ditt drag om det nu är motståndarens tur.
+  draw(v.board, { mine: v.board.turn !== a.userColor, ...v, anim });
 }
 
 function trainPanel(keepScroll) {
   const a = act();
-  const tile = HOME_TILES.find(([k]) => k === a.mode);
-  const title = S.tab === 'coach' ? 'Spela med coach' : tile ? tile[2] : 'Träning';
+  const title = S.tab === 'coach' ? 'Spela med coach' : TRAIN_NAMES[a.mode] || 'Träning';
   header(title);
   const cp = a.evalCp ? a.evalCp() : null;
   const strip = a.stripHtml ? a.stripHtml() : '';
@@ -1011,7 +1192,7 @@ function capturedHtml(board, you) {
     for (const t of [1, 2, 3, 4, 5]) {
       const k = Math.max(0, left[color][t]);
       pts += k * val[t];
-      for (let i = 0; i < k; i++) h += `<img src="pieces/${'_pnbrqk'[t]}${color ? 'l' : 'd'}.svg" alt="">`;
+      for (let i = 0; i < k; i++) h += `<img src="${pieceUrl(t, color)}" alt="">`;
     }
     return [h, pts];
   };
@@ -1194,6 +1375,7 @@ function leaveTab() {
 async function openTab(tab, mode = null) {
   leaveTab();
   S.tab = tab;
+  if (tab !== 'home') setTabbar(null);
   $('scroll').scrollTop = 0;
   if (tab === 'review' || tab === 'home') return render();
   $('app').classList.remove('v-home');
@@ -1219,6 +1401,7 @@ function goBack() {
     if (S.variation) { S.variation = null; return render(); }
     if (S.game && S.view !== 'summary') { S.view = 'summary'; return render(); }
   }
+  S.hub = S.tab === 'train' ? 'train' : 'start';
   openTab('home');
 }
 
@@ -1241,6 +1424,7 @@ document.addEventListener('keydown', e => {
   if (S.variation) varStep(d); else go(S.ply + d);
 });
 
+applyPrefs();
 placeSquares();
 const refit = () => requestAnimationFrame(fitBoard);
 new ResizeObserver(refit).observe($('scroll'));

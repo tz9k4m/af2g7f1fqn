@@ -1,0 +1,115 @@
+{
+ "_info": "Coachens nivåer (core/coach_strength.py). depth = sökdjup för vad coachen 'ser', noise/temp = brus och temperatur i cp, cap = största förlust per drag i cp, p_big/big_cap = chans för och storlek på ett större tak, p_wild = chans för inget tak (bara lägsta nivåerna), hidden = straff för drag som bara djup sökning hittar. Mellan raderna räknas värdena fram linjärt. Kör tools/calibrate_coach.py efter ändringar.",
+ "levels": {
+  "100": {
+   "depth": 1,
+   "noise": 95,
+   "temp": 45,
+   "cap": 380,
+   "p_big": 0.55,
+   "big_cap": 1000,
+   "p_wild": 0.05,
+   "hidden": 140
+  },
+  "300": {
+   "depth": 1,
+   "noise": 80,
+   "temp": 38,
+   "cap": 320,
+   "p_big": 0.5,
+   "big_cap": 900,
+   "p_wild": 0.02,
+   "hidden": 120
+  },
+  "500": {
+   "depth": 1,
+   "noise": 62,
+   "temp": 32,
+   "cap": 260,
+   "p_big": 0.4,
+   "big_cap": 800,
+   "p_wild": 0.004,
+   "hidden": 110
+  },
+  "700": {
+   "depth": 1,
+   "noise": 43,
+   "temp": 26,
+   "cap": 180,
+   "p_big": 0.34,
+   "big_cap": 700,
+   "p_wild": 0.0,
+   "hidden": 100
+  },
+  "900": {
+   "depth": 2,
+   "noise": 36,
+   "temp": 22,
+   "cap": 150,
+   "p_big": 0.24,
+   "big_cap": 600,
+   "p_wild": 0.0,
+   "hidden": 90
+  },
+  "1100": {
+   "depth": 3,
+   "noise": 29,
+   "temp": 18,
+   "cap": 125,
+   "p_big": 0.13,
+   "big_cap": 520,
+   "p_wild": 0.0,
+   "hidden": 80
+  },
+  "1300": {
+   "depth": 3,
+   "noise": 24,
+   "temp": 14,
+   "cap": 100,
+   "p_big": 0.11,
+   "big_cap": 450,
+   "p_wild": 0.0,
+   "hidden": 70
+  },
+  "1500": {
+   "depth": 4,
+   "noise": 19,
+   "temp": 11,
+   "cap": 80,
+   "p_big": 0.075,
+   "big_cap": 380,
+   "p_wild": 0.0,
+   "hidden": 60
+  },
+  "1700": {
+   "depth": 6,
+   "noise": 14,
+   "temp": 8,
+   "cap": 60,
+   "p_big": 0.045,
+   "big_cap": 300,
+   "p_wild": 0.0,
+   "hidden": 50
+  },
+  "1900": {
+   "depth": 8,
+   "noise": 10,
+   "temp": 6,
+   "cap": 45,
+   "p_big": 0.02,
+   "big_cap": 220,
+   "p_wild": 0.0,
+   "hidden": 35
+  },
+  "2200": {
+   "depth": 11,
+   "noise": 5,
+   "temp": 4,
+   "cap": 30,
+   "p_big": 0.0,
+   "big_cap": 120,
+   "p_wild": 0.0,
+   "hidden": 20
+  }
+ }
+}

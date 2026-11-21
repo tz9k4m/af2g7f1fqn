@@ -8,15 +8,12 @@ import { winPct, openingBook, MATE } from './engine.js';
 import { Trainer } from './train.js';
 import { today } from './store.js';
 import * as lines from './coach_lines.js';
+import { icon, fig } from './marks.js';
+import { pieceCode } from './prefs.js';
 
 export const LEVELS = [[100, 'Nybörjare på schack'], [400, 'Nybörjare'], [600, 'Nybörjare'], [900, 'Medelsvår'], [1200, 'Medelsvår II'],
   [1600, 'Avancerad'], [2000, 'Expert'], [2400, 'Mästare'], [2800, 'Stormästare'], [3200, 'Maximalt']];
-const CLASS_STYLE = {
-  brilliant: ['#26c2a3', '!!'], great: ['#749bbf', '!'], best: ['#81b64c', '★'], excellent: ['#81b64c', '✓'], good: ['#95b776', '✓'],
-  book: ['#d5a47d', '≡'], inaccuracy: ['#f7c631', '?!'], mistake: ['#ffa459', '?'], miss: ['#ff7769', '✕'], blunder: ['#fa412d', '??'],
-};
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const FIGURINE = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 
 function classify(loss, isBest, inBook) {
   if (inBook && loss < 5) return 'book';
@@ -426,11 +423,10 @@ export class Coach extends Trainer {
     let cells = '';
     for (const cls of ['great', 'best', 'excellent', 'mistake', 'blunder']) {
       if (!counts[cls] && (cls === 'great' || cls === 'mistake')) continue;
-      const [c, sym] = CLASS_STYLE[cls];
-      cells += `<div class="rc" style="color:${c}"><b><span class="icon" style="background:${c}">${sym}</span>${counts[cls] || 0}</b><span>${CLASS_SV[cls][1]}</span></div>`;
+      cells += `<div class="rc">${icon(cls)}<b>${counts[cls] || 0}</b><span>${CLASS_SV[cls][1]}</span></div>`;
     }
     this.host.overlay(`<div class="result"><button class="rx" data-ract="close">✕</button><div class="rtop"><h3>${esc(title)}</h3><p class="rsub">${esc(sub)}</p></div>
-      <div class="rbody"><div class="rcoach"><div class="avatar"><img src="pieces/nl.svg" alt=""></div><p class="rline">${esc(line)}</p></div><div class="rcells">${cells}</div>
+      <div class="rbody"><div class="rcoach"><div class="avatar"><img src="${pieceCode('wN')}" alt=""></div><p class="rline">${esc(line)}</p></div><div class="rcells">${cells}</div>
       <button class="gbtn" data-ract="review">Partigranskning</button><button class="gbtn grey" data-ract="new">Nytt parti</button></div></div>`,
     { review: () => this.toReview(), new: () => this.start_coach(), close: () => this.host.overlay(null) });
   }
@@ -479,7 +475,7 @@ export class Coach extends Trainer {
     const opts = this.choices.map(([label], k) => `<option value="${k}"${k === this.choice ? ' selected' : ''}>${esc(label)}</option>`).join('');
     const col = (k, inner, title) => `<button class="${k}${this.colorPick === k ? ' on' : ''}" data-color="${k}" aria-label="${title}">${inner}</button>`;
     return `<div class="pick"><select id="c-level" aria-label="Nivå">${opts}</select><div class="colors">`
-      + col('w', '<img src="pieces/kl.svg" alt="">', 'Spela som vit') + col('r', '?', 'Slumpa färg') + col('b', '<img src="pieces/kd.svg" alt="">', 'Spela som svart')
+      + col('w', `<img src="${pieceCode('wK')}" alt="">`, 'Spela som vit') + col('r', '?', 'Slumpa färg') + col('b', `<img src="${pieceCode('bK')}" alt="">`, 'Spela som svart')
       + '</div></div><button class="gbtn full" id="c-play">Spela</button>';
   }
   stripHtml() {
@@ -491,11 +487,10 @@ export class Coach extends Trainer {
       const m = h[k + 1].stack[h[k + 1].stack.length - 1];
       if (b.turn || k === 0) out += `<span class="n">${b.fullmoveNumber}.${b.turn ? '' : '…'}</span>`;
       const san = b.san(m);
-      const fig = FIGURINE[san[0]];
       const cls = this.cg.classes[k];
-      const mark = ['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? `<span class="icon" style="background:${CLASS_STYLE[cls][0]}">${CLASS_STYLE[cls][1]}</span>` : '';
-      const col = ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(cls) ? ` style="color:${CLASS_STYLE[cls][0]}"` : '';
-      out += `<div class="mv${k + 2 === h.length ? ' cur' : ''}"${col}>${mark}${esc(fig ? fig + '︎' + san.slice(1) : san)}</div>`;
+      const mark = ['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? icon(cls) : '';
+      const col = ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(cls) ? ` t-${cls}` : '';
+      out += `<div class="mv${k + 2 === h.length ? ' cur' : ''}${col}">${mark}${esc(fig(san))}</div>`;
     }
     return out;
   }
