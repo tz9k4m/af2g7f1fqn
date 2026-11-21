@@ -439,7 +439,7 @@ function openSettings(section = null) {
     <div class="set-h">Ljud</div>
     <div class="setlist">
       <div class="setrow"><b>Dragljud</b>${sw('sound', P.sound)}</div>
-      <div class="setrow"><b>Ljudpaket</b><select class="field" id="s-pack" style="width:auto;height:40px;font-size:14.5px">${packs}</select></div>
+      <div class="setrow"><b>Ljudpaket</b><select class="field" id="s-pack" style="width:auto;height:44px;font-size:16px">${packs}</select></div>
       <div class="setrow"><b>Volym</b><input type="range" class="vol" id="s-vol" min="0" max="100" value="${Math.round(P.volume * 100)}" style="--p:${Math.round(P.volume * 100)}%"></div>
       <div class="setrow"><span><b>Testa</b><small>Drag, slag, rockad, schack, matt</small></span><button class="btn small" id="s-test">${svgIcon('sound')}Spela</button></div>
     </div>

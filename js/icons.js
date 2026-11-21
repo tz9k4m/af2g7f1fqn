@@ -42,7 +42,7 @@ const P = {
 export const svgIcon = (name, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${P[name] || P.next}</svg>`;
 
 // Väljer ikon efter knappens text, så att träning och coach inte behöver ange den själva.
-const BY_WORD = [[/^pausa/i, 'pause'], [/tillbaka$/i, 'undo'], [/^revansch/i, 'retry'], [/^granska/i, 'review'], [/^fortsätt/i, 'play'], [/^(försök|spela igen|gör om)/i, 'retry'], [/^visa (idén)/i, 'bulb'], [/^visa/i, 'eye'], [/^(bäst|hela lösningen)/i, 'star'],
+const BY_WORD = [[/^pausa/i, 'pause'], [/tillbaka$/i, 'undo'], [/^revansch/i, 'retry'], [/^granska/i, 'review'], [/^fortsätt/i, 'play'], [/^(försök|spela igen|gör om)/i, 'retry'], [/^visa (idén)/i, 'bulb'], [/^visa/i, 'eye'], [/^hela lösningen/i, 'eye'], [/^börja om/i, 'retry'], [/^(bäst)/i, 'star'],
   [/^(tips|ledtråd)/i, 'bulb'], [/^ge upp/i, 'flag'], [/^(ångra|tillbaka|avbryt)/i, 'undo'], [/^hoppa/i, 'skip'],
   [/^(listan|avsluta)/i, 'list'], [/(översikt|statistik)/i, 'chart'], [/fel/i, 'bolt'], [/lektion|dagens pass/i, 'book'],
   [/^nästa/i, 'next'], [/^(mina misstag)/i, 'bolt']];

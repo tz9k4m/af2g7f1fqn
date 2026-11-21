@@ -6,12 +6,13 @@ import { CLASS_SV, moveText, whySentences } from './coach.js';
 import { winPct } from './engine.js';
 import { SKILLS } from './game.js';
 import { store, today, daysFromNow } from './store.js';
+import { icon } from './marks.js';
 import { STATS_VERSION, loadHistory, loadMistakes, classifyMistake, wrongReason, isGift } from './stats.js';
 
 const INTERVALS = [0, 1, 3, 7, 14, 30, 60]; // dagar till nästa repetition per nivå
 const RUSH_KINDS = { 3: ['3 minuter', 180], 5: ['5 minuter', 300], survival: ['Överlevnad', null] };
-export const MODES = [['plan', 'Dagens pass'], ['lessons', '📘 Lektioner'], ['patterns', 'Vanliga fel'], ['tactics', 'Taktik'],
-  ['rush', '⚡ Rush'], ['mistakes', 'Mina misstag'], ['gifts', '🎁 Missade gåvor'], ['openings', 'Öppningar'], ['endgames', 'Slutspel'], ['stats', '📈 Statistik']];
+export const MODES = [['plan', 'Dagens pass'], ['lessons', 'Lektioner'], ['patterns', 'Vanliga fel'], ['tactics', 'Taktik'],
+  ['rush', 'Rush'], ['mistakes', 'Mina misstag'], ['gifts', 'Missade gåvor'], ['openings', 'Öppningar'], ['endgames', 'Slutspel'], ['stats', 'Statistik']];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const choice = a => a[Math.floor(Math.random() * a.length)];
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -249,7 +250,7 @@ export class Trainer {
       if (pz !== this.pz || pz.stopped) return this.stopClock();
       const s = Math.floor((Date.now() - pz.start) / 1000);
       const el = document.getElementById('t-clock');
-      if (el) el.textContent = `⏱ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (el) el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     }, 500);
     this.bubble.clock = true;
   }
@@ -381,14 +382,14 @@ export class Trainer {
     const skip = ['short', 'long', 'veryLong', 'oneMove', 'master', 'advantage', 'crushing', 'middlegame', 'opening', 'endgame'];
     const names = this.pz.themes.filter(t => this.D.themes[t] && !skip.includes(t)).map(t => this.D.themes[t]);
     // Ledtråden står i pratbubblan, där den syns; texten under brädet kan hamna utanför skärmen.
-    if (this.pz.hints === 1 && names.length) this.pzBubble('💡 Ledtråd', 'Tema: ' + names.slice(0, 3).join(', ') + '.');
+    if (this.pz.hints === 1 && names.length) this.pzBubble('Ledtråd', 'Tema: ' + names.slice(0, 3).join(', ') + '.');
     else if (!this.rings.length) {
       this.rings = [m.from];
-      this.pzBubble('💡 Ledtråd', 'Flytta pjäsen på den blå rutan.');
+      this.pzBubble('Ledtråd', 'Flytta pjäsen på den blå rutan.');
     } else {
       this.rings = [m.from, m.to];
       this.arrows = [{ from: m.from, to: m.to, kind: 'hint' }];
-      this.pzBubble('💡 Draget', 'Spela det som pilen visar.');
+      this.pzBubble('Draget', 'Spela det som pilen visar.');
     }
     this.host.redraw();
     this.puzzleActions();
@@ -594,7 +595,7 @@ export class Trainer {
   // ----- puzzle rush -----
   start_rush() {
     const best = (this.state.rush_best ||= {});
-    this.setBubble('⚡ Pussel Rush', 'Lös så många pussel du kan. De blir svårare och svårare, och tre fel avslutar omgången.');
+    this.setBubble('Pussel Rush', 'Lös så många pussel du kan. De blir svårare och svårare, och tre fel avslutar omgången.');
     const rows = [['Regler', 'h'], ['Hitta det bästa draget. Rätt ger en poäng och nästa pussel kommer direkt.', 'li'],
       ['Fel drag ger ett kryss. Tre kryss och omgången är slut.', 'li'],
       ['3 och 5 minuter: mot klockan. Överlevnad: ingen tidsgräns, bara tre kryss.', 'li'],
@@ -617,7 +618,7 @@ export class Trainer {
   rushStatus() {
     const r = this.rush;
     let clock = '';
-    if (r.end) { const left = Math.max(0, Math.floor((r.end - Date.now()) / 1000)); clock = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}   `; }
+    if (r.end) { const left = Math.max(0, Math.floor((r.end - Date.now()) / 1000)); clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}   `; }
     return `${clock}Poäng ${r.score}   ${'✕'.repeat(r.strikes)}${'○'.repeat(3 - r.strikes)}`;
   }
   rushTick() {
@@ -682,7 +683,7 @@ export class Trainer {
     if (record) { best[r.kind] = r.score; this.save(); }
     const name = RUSH_KINDS[r.kind][0];
     if (record && r.score > 0) {
-      this.setBubble(`🏆 Nytt rekord: ${r.score} poäng!`, `${reason} Bästa resultatet hittills i ${name.toLowerCase()}.`, 'good');
+      this.setBubble(`Nytt rekord: ${r.score} poäng!`, `${reason} Bästa resultatet hittills i ${name.toLowerCase()}.`, 'good');
       this.host.celebrate();
     } else this.setBubble(`${r.score} poäng`, `${reason} Ditt rekord i ${name.toLowerCase()} är ${best[r.kind] || 0}.`);
     this.setActions([['Spela igen', () => this.rushBegin(r.kind), 'primary'], ['Tillbaka', () => this.setMode('rush')]]);
@@ -754,7 +755,7 @@ export class Trainer {
     if (by.win.length && by.loss.length) rows.push([`Precision när du vinner: ${Math.round(mean(by.win))} %  ·  när du förlorar: ${Math.round(mean(by.loss))} %`, 'li']);
     const sk = {};
     for (const r of hist) for (const k of r.skills || []) sk[k] = (sk[k] || 0) + 1;
-    rows.push([`Färdighetspoäng: ⭐ ${Object.values(sk).reduce((a, b) => a + b, 0)} totalt`, 'h']);
+    rows.push([`Färdighetspoäng: ${Object.values(sk).reduce((a, b) => a + b, 0)} totalt`, 'h']);
     for (const [k, v] of Object.entries(sk).sort((a, b) => b[1] - a[1])) rows.push([`${SKILLS[k][0]}: ${v}  ·  ${SKILLS[k][1]}`, 'li']);
     const never = Object.keys(SKILLS).filter(k => !(k in sk)).map(k => SKILLS[k][0]);
     if (never.length) rows.push(['Inte än: ' + never.join(', ') + '. Försök få dem i nästa parti!', 'muted']);
@@ -842,7 +843,7 @@ export class Trainer {
     const cls = (CLASS_SV[this.mk.cls] || ['ett misstag'])[0];
     if (gift) {
       const last = this.mk.gift_move ? `Motståndaren spelade just ${this.mk.gift_move}` : 'Motståndaren gjorde just ett misstag';
-      this.setBubble('🎁 Ta vara på gåvan', `Från ditt parti mot ${this.mk.opponent} (${this.mk.date}). ${last}, och det gav dig en chans. I partiet spelade du ${this.mk.played}. ${due.length} kvar idag.`);
+      this.setBubble('Ta vara på gåvan', `Från ditt parti mot ${this.mk.opponent} (${this.mk.date}). ${last}, och det gav dig en chans. I partiet spelade du ${this.mk.played}. ${due.length} kvar idag.`);
       this.write([['Vad lämnade motståndaren efter sig? Leta efter oskyddade pjäser, schackar och matt.', 'muted']]);
     } else {
       this.setBubble('Hitta ett bättre drag', `Från ditt parti mot ${this.mk.opponent} (${this.mk.date}). Här spelade du ${this.mk.played}, och det var ${cls}. ${due.length} kvar att repetera idag.`);
@@ -861,12 +862,12 @@ export class Trainer {
     const best = Move.fromUci(this.mk.best);
     if (!this.rings.length) {
       this.rings = [best.from];
-      this.setBubble('💡 Ledtråd', 'Flytta pjäsen på den blå rutan.');
+      this.setBubble('Ledtråd', 'Flytta pjäsen på den blå rutan.');
     } else {
       this.mkFailed = true;
       this.rings = [best.from, best.to];
       this.arrows = [{ from: best.from, to: best.to, kind: 'hint' }];
-      this.setBubble('💡 Draget', 'Spela det som pilen visar.');
+      this.setBubble('Draget', 'Spela det som pilen visar.');
     }
     this.host.redraw();
     this.mistakeActions();
@@ -1149,8 +1150,12 @@ export class Trainer {
   // ---------- HTML: coachens bubbla ovanför brädet, listor och text under ----------
   coachHtml() {
     const b = this.bubble;
-    const clock = b.clock ? '<span class="ev" id="t-clock">⏱ 0:00</span>' : '';
-    return `<div class="bubble ${b.tone || ''}"><div class="head"><span class="t" id="t-head">${esc(b.head)}</span>${clock}</div>
+    const clock = b.clock ? '<span class="ev" id="t-clock">0:00</span>' : '';
+    // Rubriker som börjar med ✓ eller ✕ får samma SVG-märke som brädet i stället för textecknet.
+    const head = String(b.head || '');
+    const mark = head.startsWith('✓ ') ? icon('correct', 'cbadge') : head.startsWith('✕ ') ? icon('wrong', 'cbadge') : '';
+    const text = mark ? head.slice(2) : head;
+    return `<div class="bubble ${b.tone || ''}"><div class="head">${mark}<span class="t" id="t-head">${esc(text)}</span>${clock}</div>
       ${b.body ? `<div class="txt">${esc(b.body)}</div>` : ''}</div>`;
   }
   // Brädet döljs när det bara skulle visa en tom startställning, t.ex. medan du väljer i en lista.

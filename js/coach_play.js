@@ -692,7 +692,7 @@ export class Coach extends Trainer {
     h += '<div class="setlist">'
       + `<div class="setrow"><b>Färg</b><div class="seg" data-cp="color">${[['w', `<img src="${pieceCode('wK')}" alt="Vit" style="width:22px;display:block;margin:auto">`], ['r', 'Slump'], ['b', `<img src="${pieceCode('bK')}" alt="Svart" style="width:22px;display:block;margin:auto">`]]
         .map(([v, l]) => `<button data-v="${v}" class="${P.color === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`
-      + `<div class="setrow"><b>Klocka</b><select class="field" id="c-tc" style="width:auto;height:40px;font-size:14.5px">${TIME_CONTROLS.map(([v, l]) => `<option value="${v}"${P.tc === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`
+      + `<div class="setrow"><b>Klocka</b><select class="field" id="c-tc" style="width:auto;height:44px;font-size:16px">${TIME_CONTROLS.map(([v, l]) => `<option value="${v}"${P.tc === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>`
       + `<div class="setrow"><span><b>Kommentarer</b><small>Korta notiser vid brädet</small></span>${seg('comments', [['off', 'Av'], ['important', 'Viktiga'], ['all', 'Alla']])}</div>`
       + `<div class="setrow"><span><b>Stoppa mig vid blundrar</b><small>Visar hotet och låter dig ta om draget</small></span>${sw('stop')}</div>`
       + `<div class="setrow"><b>Coachens tempo</b>${seg('tempo', [['instant', 'Direkt'], ['fast', 'Snabbt'], ['natural', 'Naturligt']])}</div>`
