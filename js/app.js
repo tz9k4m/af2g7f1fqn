@@ -1283,6 +1283,17 @@ function overlay(html, handlers = {}) {
   boardEl.appendChild(d);
 }
 
+// Kort bekräftelse ovanpå brädet (bock och en stapel som töms) innan nästa pussel laddas. ms = 0 tar bort den.
+function showConfirm(ms, kind = 'ok') {
+  boardEl.querySelectorAll('.confirm').forEach(e => e.remove());
+  if (!ms) return;
+  const d = document.createElement('div');
+  d.className = 'confirm';
+  d.innerHTML = (kind === 'ok' ? `<div class="ok">${glyph('✓')}</div>` : '') + `<div class="bar" style="animation-duration:${ms}ms"></div>`;
+  boardEl.appendChild(d);
+  setTimeout(() => d.remove(), ms + 50);
+}
+
 function myName() { return activeAccounts()[0] || null; }
 function myRating() {
   const g = S.game;
@@ -1422,7 +1433,7 @@ function loadData() {
         celebrate,
         analyse: (fen, ms) => getEngine().analyse(fen, ms),
         search: (fen, opts) => getEngine().search(fen, opts),
-        batchAnalyse, chooseGames, analyseGames, myName, myRating, overlay,
+        batchAnalyse, chooseGames, analyseGames, myName, myRating, overlay, confirm: showConfirm, sound: k => sound.play(k),
         players: () => {},
         toReview: pgn => analyse(pgn),
       };

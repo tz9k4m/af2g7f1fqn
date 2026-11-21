@@ -144,6 +144,8 @@ export class Trainer {
 
   // ---------- lägen ----------
   setMode(mode) {
+    clearTimeout(this.autoTimer); this.autoTimer = null;
+    if (this.host.confirm) this.host.confirm(0);
     this.stopClock();
     if (this.rush) this.rush.over = true;
     this.mode = mode;
@@ -254,6 +256,8 @@ export class Trainer {
   stopClock() { if (this.clock) { clearInterval(this.clock); this.clock = null; } if (this.pz) this.pz.stopped = true; this.bubble.clock = false; }
 
   loadPuzzle(p, label = null) {
+    clearTimeout(this.autoTimer); this.autoTimer = null;
+    if (this.host.confirm) this.host.confirm(0);
     this.stopClock();
     this.pz = { id: p[0], moves: p[2].split(' '), rating: p[3], themes: p[4].split(' '), idx: 1, failed: false, hints: 0,
       rated: false, start: Date.now(), rating_before: this.state.puzzle_rating, label };
@@ -430,7 +434,7 @@ export class Trainer {
     const themes = `Teman: ${names.slice(0, 4).join(', ') || '–'}.`;
     const mate = this.board.isCheckmate() ? ' Schack matt!' : '';
     if (shown || this.pz.failed) this.setBubble('Där är lösningen.', `${themes} ${rating} Försök komma ihåg mönstret till nästa gång.`);
-    else if (this.pz.hints === 0) { this.setBubble(`✓ Löst!${mate}`, `${themes} ${rating}`, 'good'); this.host.celebrate(); }
+    else if (this.pz.hints === 0) { this.setBubble(`✓ Löst!${mate}`, `${themes} ${rating}`, 'good'); if (this.autoNextMode() === 'off') this.host.celebrate(); }
     else this.setBubble(`✓ Löst med ledtråd.${mate}`, `${themes} ${rating}`, 'good');
     let back;
     if (this.pattern) {
@@ -442,7 +446,28 @@ export class Trainer {
       back = ['Välj annan kategori', () => this.setMode('patterns')];
     } else back = ['Till dagens pass', () => this.setMode('plan')];
     this.setActions([['Nästa pussel', () => this.nextPuzzle(), 'primary'], back]);
+    const solved = !shown && !this.pz.failed;
+    this.host.sound(solved ? 'notify' : 'game-end');
+    const mode = this.autoNextMode();
+    if (mode === 'always' || (mode === 'correct' && solved)) this.autoNext(solved ? 900 : 1800, back);
   }
+
+  // Hoppa till nästa pussel direkt: Av, Alltid, eller Bara när jag löste det rätt (som Lichess).
+  autoNextMode() { return store.get('pz_autonext', 'off'); }
+  autoNext(ms, back) {
+    const pz = this.pz;
+    this.host.confirm(ms, pz.failed ? 'wait' : 'ok');
+    const timer = setTimeout(() => { if (this.pz === pz && this.autoTimer === timer) { this.autoTimer = null; this.nextPuzzle(); } }, ms);
+    this.autoTimer = timer;
+    this.setActions([['Pausa', () => this.pauseAutoNext(back)], ['Nästa pussel', () => { this.pauseAutoNext(back); this.nextPuzzle(); }, 'primary']]);
+  }
+  pauseAutoNext(back) {
+    clearTimeout(this.autoTimer);
+    this.autoTimer = null;
+    this.host.confirm(0);
+    this.setActions([['Nästa pussel', () => this.nextPuzzle(), 'primary'], back]);
+  }
+  isPuzzleMode() { return this.mode === 'tactics' || (this.mode === 'patterns' && !!this.pattern); }
 
   // ----- vanliga fel -----
   patternPool(cat) { return cat.themes.flatMap(t => this.themePuzzles[t] || []); }
@@ -781,8 +806,12 @@ export class Trainer {
     }
     this.startMistake(due, true);
   }
+  // Mina misstag och missade gåvor är samma övning: dina egna ställningar, med gåvorna (lägen där motståndaren
+  // gav bort något) först eftersom de ger flest vinster.
   start_mistakes() {
-    const due = this.dueMistakes();
+    this.skipped ||= new Set();
+    let due = this.dueMistakes().sort((a, b) => (isGift(b) ? 1 : 0) - (isGift(a) ? 1 : 0));
+    if (due.some(m => !this.skipped.has(m.id))) due = due.filter(m => !this.skipped.has(m.id)); else this.skipped.clear();
     const total = loadMistakes().length;
     if (!due.length) {
       this.setBubble('Inga misstag att repetera just nu', `Du har ${total} sparade misstag. Nya läggs till automatiskt när du analyserar partier. Du kan också hämta och analysera dina senaste partier på en gång.`);
@@ -791,7 +820,7 @@ export class Trainer {
       this.setActions([['Välj partier att granska', () => this.pickAnalyse(), 'primary']]);
       return;
     }
-    this.startMistake(due);
+    this.startMistake(due, isGift(due[0]));
   }
   startMistake(due, gift = false) {
     this.mk = due[0];
@@ -813,7 +842,7 @@ export class Trainer {
     this.locked = false;
   }
   mistakeActions() {
-    this.setActions([[this.hintLabel(), () => this.mistakeHint()], ['Visa lösning', () => this.mistakeResult(false, true)], ['Hoppa över', () => this.setMode(this.mode)]]);
+    this.setActions([[this.hintLabel(), () => this.mistakeHint()], ['Visa lösning', () => this.mistakeResult(false, true)], ['Hoppa över', () => { (this.skipped ||= new Set()).add(this.mk.id); this.setMode(this.mode); }]]);
   }
   // Första trycket visar pjäsen, andra draget. Då räknas ställningen inte som löst på egen hand.
   mistakeHint() {
@@ -1119,7 +1148,13 @@ export class Trainer {
     return !(this.locked && !this.last && this.board.fen() === new Board().fen());
   }
   panelHtml() {
-    let h = '<div class="pad">';
+    let h = '';
+    if (this.isPuzzleMode() && this.pz) {
+      const m = this.autoNextMode();
+      h += `<div class="autonext fit"><span>Nästa pussel direkt</span><div class="seg" role="radiogroup">${[['off', 'Av'], ['always', 'Alltid'], ['correct', 'Bara rätt']]
+        .map(([k, l]) => `<button data-autonext="${k}" class="${m === k ? 'on' : ''}" role="radio" aria-checked="${m === k}">${l}</button>`).join('')}</div></div>`;
+    }
+    h += '<div class="pad">';
     if (this.list) {
       h += '<div class="tlist">' + this.list.entries.map(([label, sub], k) => `<div class="titem${k === this.list.selected ? ' rec' : ''}" data-item="${k}"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`).join('') + '</div>';
     }
@@ -1133,6 +1168,12 @@ export class Trainer {
   }
   bind(root) {
     root.querySelectorAll('[data-item]').forEach(e => { e.onclick = () => this.list.onPick(+e.dataset.item); });
+    root.querySelectorAll('[data-autonext]').forEach(e => {
+      e.onclick = () => {
+        store.set('pz_autonext', e.dataset.autonext);
+        root.querySelectorAll('[data-autonext]').forEach(x => { x.classList.toggle('on', x === e); x.setAttribute('aria-checked', x === e); });
+      };
+    });
   }
 }
 
