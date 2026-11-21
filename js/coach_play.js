@@ -10,7 +10,7 @@ import { winPct, openingBook, MATE } from './engine.js';
 import { Trainer } from './train.js';
 import { store, today } from './store.js';
 import * as lines from './coach_lines.js';
-import { icon, fig } from './marks.js';
+import { icon, fig, figHtml } from './marks.js';
 import { pieceCode, pieceUrl } from './prefs.js';
 import * as strength from './coach_strength.js';
 
@@ -45,7 +45,7 @@ export function miniBoard(board, move, cls, flipped) {
   const sq = board.squares();
   for (let s = 0; s < 64; s++) if (sq[s]) { const [x, y] = xy(s); h += `<img src="${pieceUrl(sq[s].type, sq[s].color)}" style="left:${x * 12.5}%;top:${y * 12.5}%" alt="">`; }
   const [x, y] = xy(move.to);
-  return h + `<span style="position:absolute;left:${(x + 1) * 12.5}%;top:${y * 12.5}%">${icon(cls)}</span></div>`;
+  return h + `<span class="mbadge" style="left:${x * 12.5}%;top:${y * 12.5}%">${icon(cls)}</span></div>`;
 }
 
 export class Coach extends Trainer {
@@ -596,7 +596,7 @@ export class Coach extends Trainer {
         .sort((x, y) => y[0].loss - x[0].loss).slice(0, 3);
       if (worst.length) {
         body += '<div class="worst">' + worst.map(([p, i]) => `<button data-ply="${i + 1}">${miniBoard(a.game.boards[i + 1], a.game.moves[i], p.cls, !you)}`
-          + `<span>${Math.floor(i / 2) + 1}${i % 2 ? '…' : '.'} ${esc(fig(a.game.sans[i]))}</span></button>`).join('') + '</div>';
+          + `<span>${Math.floor(i / 2) + 1}${i % 2 ? '…' : '.'} ${figHtml(a.game.sans[i])}</span></button>`).join('') + '</div>';
       } else body += '<p class="pending">Inga misstag i partiet. Snyggt!</p>';
     } else if (R.failed) body += '<p class="pending">Analysen gick inte att göra just nu. Granska partiet för att försöka igen.</p>';
     else body += `<p class="pending"><span class="thinking"><i></i><i></i><i></i></span><span id="r-prog">Analyserar partiet … ${R.progress} %</span></p>`;
@@ -666,12 +666,12 @@ export class Coach extends Trainer {
     for (let k = 0; k + 1 < h.length; k++) {
       const b = h[k];
       const m = h[k + 1].stack[h[k + 1].stack.length - 1];
-      if (b.turn || k === 0) out += `<span class="n">${b.fullmoveNumber}.${b.turn ? '' : '…'}</span>`;
+      const num = b.turn || k === 0 ? `<span class="n">${b.fullmoveNumber}.${b.turn ? '' : '…'}</span>` : '';
       const san = b.san(m);
       const cls = this.cg.classes[k];
       const mark = ['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? icon(cls) : '';
       const col = ['inaccuracy', 'mistake', 'blunder', 'miss'].includes(cls) ? ` t-${cls}` : '';
-      out += `<div class="mv${k + 1 === at ? ' cur' : ''}${col}" data-ply="${k + 1}">${mark}${esc(fig(san))}</div>`;
+      out += `<div class="mv${k + 1 === at ? ' cur' : ''}${col}" data-ply="${k + 1}">${num}${mark}${figHtml(san)}</div>`;
     }
     return out || `<span class="n" style="margin-left:6px">${this.userColor ? 'Du börjar' : 'Coachen börjar'}</span>`;
   }

@@ -53,8 +53,8 @@ export function apply() {
   s.setProperty('--sq-last-a', t.lastA);
   // Koordinater: en mörkare ton av den mörka rutan på ljusa rutor och en ljusare ton av den ljusa på mörka,
   // så att de syns tydligt även på trä och marmor.
-  s.setProperty('--coord-l', mix(t.dark, '#000000', 0.38));
-  s.setProperty('--coord-d', mix(t.light, '#ffffff', 0.22));
+  s.setProperty('--coord-l', mix(t.dark, '#000000', 0.5));
+  s.setProperty('--coord-d', mix(t.light, '#ffffff', 0.42));
   root.classList.toggle('darksq', lum(t.dark) < 80);
   root.classList.toggle('nocoords', !P.coords);
   root.dataset.theme = P.scheme === 'auto' ? '' : P.scheme;

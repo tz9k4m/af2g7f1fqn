@@ -12,7 +12,7 @@ import { svgIcon, iconFor } from './icons.js';
 import { badge, glyph } from './badges.js';
 import * as sound from './sound.js';
 import { prefs, setPref, apply as applyPrefs, onChange as onPrefs, THEMES, PIECE_SETS, SPEEDS, pieceUrl, pieceCode, preloadPieces } from './prefs.js';
-import { CLASS_SYM, CLASS_COLOR, icon, fig } from './marks.js';
+import { CLASS_SYM, CLASS_COLOR, icon, fig, figHtml } from './marks.js';
 
 const STRIP_BADGES = new Set(['brilliant', 'great', 'inaccuracy', 'mistake', 'miss', 'blunder']);
 const BIG_MISTAKES = ['mistake', 'blunder', 'miss'];
@@ -187,16 +187,16 @@ function draw(board, opts = {}) {
     const [x, y] = xy(bs);
     const key = `${bs}:${cls}:${x}:${y}`;
     keep.add(key);
-    if (boardEl.querySelector(`.badge[data-k="${key}"]`)) continue;
-    const b = document.createElement('div');
-    b.className = `badge c-${cls}`;
-    b.dataset.k = key;
-    b.style.left = `calc(${(x + 1) * 12.5}% - 5.4% - .45%)`;
-    b.style.top = `calc(${y * 12.5}% + .45%)`;
-    b.innerHTML = glyph(CLASS_SYM[cls]);
-    boardEl.appendChild(b);
+    if (boardEl.querySelector(`.bslot[data-k="${key}"]`)) continue;
+    const slot = document.createElement('div');
+    slot.className = 'bslot';
+    slot.dataset.k = key;
+    slot.style.left = x * 12.5 + '%';
+    slot.style.top = y * 12.5 + '%';
+    slot.innerHTML = `<div class="badge c-${cls}">${glyph(CLASS_SYM[cls])}</div>`;
+    boardEl.appendChild(slot);
   }
-  boardEl.querySelectorAll('.badge').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
+  boardEl.querySelectorAll('.bslot').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
 }
 
 // Pjäsuppsättningen byttes: alla pjäsbilder byts direkt (de är redan laddade).
@@ -249,16 +249,19 @@ function fitBoard() {
     return el.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
   };
   // Rader i panelen med klassen fit (t.ex. öppningsnamnet under ett coachparti) ska också synas utan scroll.
-  const stageOnly = ['evalh', 'coachbox', 'pbar-top', 'pbar-bot', 'captured', 'stripwrap'].reduce((sum, id) => sum + outer($(id)), 0)
-    + (app.classList.contains('nostrip') ? 8 : 0);
+  // Medan förklaringen är öppen döljs coachbubblan för att ge förklaringen plats, men brädet behåller sin storlek.
+  const cb = outer($('coachbox'));
+  if (cb) S.coachH = cb;
+  const stageOnly = ['evalh', 'pbar-top', 'pbar-bot', 'captured', 'stripwrap'].reduce((sum, id) => sum + outer($(id)), 0)
+    + (app.classList.contains('explaining') ? S.coachH || 0 : cb) + (app.classList.contains('nostrip') ? 8 : 0);
   let size;
   if (WIDE.matches) {
     // Brett fönster: brädet till vänster och panelen till höger, som en enhet mitt i fönstret.
     const head = $('h-title').parentElement.offsetHeight;
-    size = Math.floor(Math.min(app.clientWidth - 400 - 28 - 48, Math.max(260, app.clientHeight - head - stageOnly - 24)));
+    size = Math.floor(Math.min(app.clientWidth - 400 - 28 - 48, Math.max(160, app.clientHeight - head - stageOnly - 16)));
   } else {
     const others = stageOnly + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0);
-    size = Math.floor(Math.min(sc.clientWidth, Math.max(220, sc.clientHeight - others - 4)));
+    size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(220, sc.clientHeight - others - 4)));
   }
   if (boardEl.style.width !== size + 'px') boardEl.style.width = size + 'px';
   $('stage').style.width = WIDE.matches ? size + 'px' : '';
@@ -303,17 +306,19 @@ function setBar(items) {
   const icons = items.filter(i => !i.primary && !i.ask), main = items.filter(i => i.primary), asks = items.filter(i => i.ask);
   let h = asks.map(i => `<p class="ask">${esc(i.ask)}</p>`).join('');
   const all = [...icons, ...main];
+  const two = icons.some(i => clean(i.label).length > 10);
   all.forEach((it, k) => {
     const label = clean(it.label);
     if (it.star) {
-      h += `<button class="abtn star${it.on ? ' on' : ''}" data-b="${k}">${icon('best', 'cbadge')}<span>${esc(label)}</span></button>`;
+      h += `<button class="abtn star${it.on ? ' on' : ''}" data-b="${k}" aria-pressed="${!!it.on}"><span class="icw">${icon('best', 'cbadge')}</span><span class="lbl">${esc(label)}</span></button>`;
     } else if (it.primary) {
       const cls = ['gbtn', !icons.length ? 'full' : '', it.danger ? 'red' : '', label.length > 11 ? 'long' : ''].join(' ');
       h += `<button class="${cls}" data-b="${k}">${esc(label)}</button>`;
     } else {
-      h += `<button class="abtn${it.danger ? ' danger' : ''}${it.on ? ' on' : ''}${it.cls ? ' ' + it.cls : ''}" data-b="${k}"${it.disabled ? ' disabled' : ''}>${svgIcon(it.icon || iconFor(label))}<span>${esc(label)}</span></button>`;
+      h += `<button class="abtn${it.danger ? ' danger' : ''}${it.on ? ' on' : ''}${it.cls ? ' ' + it.cls : ''}" data-b="${k}"${it.disabled ? ' disabled' : ''}><span class="icw">${svgIcon(it.icon || iconFor(label))}</span><span class="lbl">${esc(label)}</span></button>`;
     }
   });
+  bar.classList.toggle('two', two);
   bar.innerHTML = h;
   bar.querySelectorAll('[data-b]').forEach(e => { e.onclick = () => all[+e.dataset.b].fn(); });
 }
@@ -495,7 +500,9 @@ function explained(i) {
 
 function render(anim) {
   $('app').classList.toggle('v-home', S.tab === 'home');
+  $('app').classList.toggle('v-review', S.tab === 'review');
   if (S.tab !== 'coach') $('app').classList.remove('players');
+  if (S.tab !== 'review' || S.retry || S.variation) $('app').classList.remove('explaining');
   if (S.tab === 'home') return renderHome();
   if (S.tab !== 'review') return act() ? (drawTrain(anim), trainPanel()) : null;
   header('Partigranskning', { right: [{ icon: 'flip', label: 'Vänd brädet', fn: () => { S.flipped = !S.flipped; placeSquares(); render(); } },
@@ -558,7 +565,7 @@ function stripHtml() {
     const num = b.turn ? `<span class="n">${b.fullmoveNumber}.</span>` : (i === 0 ? `<span class="n">${b.fullmoveNumber}…</span>` : '');
     const cls = S.plies[i].cls;
     const col = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? ' t-' + cls : '';
-    h += `${num}<div class="mv${S.ply === i + 1 ? ' cur' : ''}${col}" data-ply="${i + 1}">${STRIP_BADGES.has(cls) ? icon(cls) : ''}${esc(fig(san))}</div>`;
+    h += `<div class="mv${S.ply === i + 1 ? ' cur' : ''}${col}" data-ply="${i + 1}">${num}${STRIP_BADGES.has(cls) ? icon(cls) : ''}${figHtml(san)}</div>`;
   });
   return h;
 }
@@ -573,7 +580,22 @@ function setStrip(html, onPick) {
     st.scrollTo({ left, behavior: Math.abs(left - keep) > 400 ? 'auto' : 'smooth' });
   }
   st.onclick = e => { const m = e.target.closest('[data-ply]'); if (m && onPick) onPick(+m.dataset.ply); };
+  stripEdges();
 }
+
+// Poster som bara delvis syns i dragraden göms, så att ingen post står halvt avklippt vid pilarna.
+function stripEdges() {
+  const st = $('strip');
+  const sr = st.getBoundingClientRect();
+  if (!sr.width) return;
+  for (const el of st.children) {
+    const r = el.getBoundingClientRect();
+    el.classList.toggle('off', r.left < sr.left - 1 || r.right > sr.right + 1);
+  }
+}
+let stripRaf = 0;
+$('strip').addEventListener('scroll', () => { cancelAnimationFrame(stripRaf); stripRaf = requestAnimationFrame(stripEdges); }, { passive: true });
+addEventListener('resize', () => requestAnimationFrame(stripEdges));
 
 function sectionsHtml(sections) {
   return sections.map(([title, items, kind]) => {
@@ -602,12 +624,12 @@ function renderReview() {
     const txt = esc(describeMove(b, best));
     const after = b.pushed(best);
     const why = `${txt.charAt(0).toUpperCase() + txt.slice(1)}${after.isCheckmate() ? '. Det är matt' : ''}. `
-      + `Värdering före draget ${evalText(info.cp_before)}, efter ${esc(fig(S.game.sans[i]))} ${evalText(info.cp_after)}.`;
-    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">Bättre var ${esc(fig(b.san(best)))}</span>`, why, info.cp_before, 'good'));
+      + `Värdering före draget ${evalText(info.cp_before)}, efter ${figHtml(S.game.sans[i])} ${evalText(info.cp_after)}.`;
+    setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">Bättre var ${figHtml(b.san(best))}</span>`, why, info.cp_before, 'good'));
   } else {
     const b = S.game.boards[i], mv = S.game.moves[i];
     const what = info.cls === 'book' && info.last_book ? 'sista bokdraget' : CLASS_SV[info.cls][0];
-    const head = `${icon(info.cls, 'cbadge')}<span class="t">${esc(fig(S.game.sans[i]))} är ${what}</span>`;
+    const head = `${icon(info.cls, 'cbadge')}<span class="t">${figHtml(S.game.sans[i])} är ${what}</span>`;
     setCoach(bubbleHtml(head, esc(shortLine(b, mv, info, S.me)), info.cp_after));
   }
   if (info && S.explainOpen) {
@@ -626,6 +648,7 @@ function renderReview() {
   }
   panel += summaryHtml();
   const el = $('panel');
+  $('app').classList.toggle('explaining', !!(info && S.explainOpen) && !WIDE.matches);
   el.innerHTML = panel;
   const line = $('a-line');
   if (line) line.onclick = () => playLine(line.dataset.line);
@@ -641,10 +664,11 @@ function renderReview() {
     } },
   ];
   if (canRetry) items.push({ label: 'Gör om', icon: 'retry', fn: () => { stopReplay(); startRetry(); } });
-  items.push({ label: S.replay ? 'Hoppa dit' : 'Nästa misstag', icon: S.replay ? 'skip' : 'bolt', cls: S.replay ? 'replaying' : '', fn: nextMistake });
-  if (best && !S.replay) items.push({ label: 'Bästa draget', star: true, on: S.star, fn: toggleStar });
+  items.push({ label: S.replay ? 'Hoppa dit' : 'Nästa fel', icon: S.replay ? 'skip' : 'bolt', cls: S.replay ? 'replaying' : '', fn: nextMistake });
+  if (best && !S.replay) items.push({ label: 'Bästa', star: true, on: S.star, fn: toggleStar });
   items.push(p >= n() ? { label: 'Från början', primary: true, fn: () => go(0, false) } : { label: 'Nästa', primary: true, fn: () => go(S.ply + 1) });
   setBar(items);
+  fitBoard(); // sammanfattningsraden (.fit) ska alltid synas hel: brädet anpassas efter den
 }
 
 function go(p, animate = true, { auto = false } = {}) {
@@ -721,41 +745,44 @@ function stopPlay() { stopReplay(); }
 // ---- Sammanfattningen: kompakt kort under brädet som aldrig flyttar dig i partiet ----
 
 function summaryHtml() {
-  if (!S.sum || !S.game) return '';
+  if (!S.sum || !S.game || S.explainOpen) return '';
+  const h = S.game.headers;
+  const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart'));
+  const you = c => (S.me === c ? '<small>du</small>' : '');
+  return `<button class="sumbar fit" id="sum-toggle" aria-label="Sammanfattning av partiet">`
+    + `<span class="acc w">${S.acc.true?.toFixed(1) ?? '–'}</span><span class="nm">${name(true)}${you(true)}</span>`
+    + `<span class="more">${svgIcon('chart')}</span>`
+    + `<span class="nm r">${name(false)}${you(false)}</span><span class="acc b">${S.acc.false?.toFixed(1) ?? '–'}</span></button>`;
+}
+
+// Sammanfattningen i ett ark: räknare, graf, partirating och faser. Ändrar aldrig brädet eller var du är i partiet.
+function openSummary() {
   const s = S.sum, h = S.game.headers;
-  const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart')) + (S.me === c ? ' (du)' : '');
-  const chips = c => ['blunder', 'mistake', 'miss', 'inaccuracy'].filter(k => s.counts[c][k]).map(k => `<span class="chipc">${icon(k)}${s.counts[c][k]}</span>`).join('') || `<span class="chipc">${icon('best')}0</span>`;
-  let t = `<div class="sumcard${S.sumOpen ? ' open' : ''}"><button class="sumrow" id="sum-toggle" aria-expanded="${!!S.sumOpen}">`
-    + `<span class="side"><span class="acc w">${S.acc.true?.toFixed(1) ?? '–'}</span><span class="nm">${name(true)}</span></span>`
-    + `<span class="mid">${svgIcon('chev')}<span>${S.sumOpen ? 'Dölj' : 'Översikt'}</span></span>`
-    + `<span class="side r"><span class="nm">${name(false)}</span><span class="acc b">${S.acc.false?.toFixed(1) ?? '–'}</span></span></button>`
-    + `<div class="sumchips"><span class="half">${chips(true)}</span><span class="half">${chips(false)}</span></div>`;
-  if (S.sumOpen) {
-    t += `<div class="sumdetail">${graphSvg()}<p class="note" style="margin:0 0 8px">${esc(s.line.replace(' Tryck Starta granskning så går vi igenom partiet.', ''))}</p>`;
-    for (const cls of ORDER) {
-      t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
-        + `<div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.false[cls] || 0}</div></div>`;
-    }
-    t += '<div class="sline"></div>';
-    t += `<div class="srow"><div>Partirating</div><div class="c">${s.ratings.true ?? '–'}</div><div></div><div class="c">${s.ratings.false ?? '–'}</div></div>`;
-    for (const [k, label] of PHASES) {
-      const g = c => (s.phases[c][k] ? `<span class="grade" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:var(--faint)">–</span>');
-      t += `<div class="srow"><div>${label}</div><div class="c">${g(true)}</div><div></div><div class="c">${g(false)}</div></div>`;
-    }
-    if (s.skills.length) {
-      t += '<div class="sline"></div>' + `<div class="note">Färdighetspoäng: +${s.skills.length}</div><div class="skills">`
-        + s.skills.map(([, k]) => `<span class="skill" title="${esc(SKILLS[k][1])}">${SKILLS[k][0]}</span>`).join('') + '</div>';
-    }
-    t += '<p class="note">Partiratingen är en uppskattning utifrån precisionen i just det här partiet. Tryck i grafen för att hoppa dit.</p></div>';
+  const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart'));
+  let t = `<div class="sumsheet">${graphSvg()}<p class="note" style="margin:0 0 10px">${esc(s.line.replace(' Tryck Starta granskning så går vi igenom partiet.', ''))}</p>`;
+  t += `<div class="players"><span></span><span>${name(true)}</span><span></span><span>${name(false)}</span></div>`;
+  t += `<div class="srow"><div>Precision</div><div class="c">${S.acc.true?.toFixed(1) ?? '–'}</div><div></div><div class="c">${S.acc.false?.toFixed(1) ?? '–'}</div></div><div class="sline"></div>`;
+  for (const cls of ORDER) {
+    t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
+      + `<div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.false[cls] || 0}</div></div>`;
   }
-  return t + '</div>';
+  t += '<div class="sline"></div>';
+  t += `<div class="srow"><div>Partirating</div><div class="c">${s.ratings.true ?? '–'}</div><div></div><div class="c">${s.ratings.false ?? '–'}</div></div>`;
+  for (const [k, label] of PHASES) {
+    const g = c => (s.phases[c][k] ? `<span class="grade" title="${s.phases[c][k][1]}" style="background:${s.phases[c][k][2]}">${s.phases[c][k][3]}</span>` : '<span style="color:var(--faint)">–</span>');
+    t += `<div class="srow"><div>${label}</div><div class="c">${g(true)}</div><div></div><div class="c">${g(false)}</div></div>`;
+  }
+  if (s.skills.length) {
+    t += '<div class="sline"></div>' + `<div class="note">Färdighetspoäng: +${s.skills.length}</div><div class="skills">`
+      + s.skills.map(([, k]) => `<span class="skill" title="${esc(SKILLS[k][1])}">${SKILLS[k][0]}</span>`).join('') + '</div>';
+  }
+  t += '<p class="note">Partiratingen är en uppskattning utifrån precisionen i just det här partiet.</p></div>';
+  sheet('Sammanfattning', t);
 }
 
 function bindSummary(el) {
   const tg = el.querySelector('#sum-toggle');
-  if (tg) tg.onclick = () => { S.sumOpen = !S.sumOpen; renderReview(); if (S.sumOpen) el.querySelector('.sumcard').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
-  const gr = el.querySelector('#graph');
-  if (gr) gr.onclick = e => { const r = e.currentTarget.getBoundingClientRect(); go(Math.round((e.clientX - r.left) / r.width * n()), false); };
+  if (tg) tg.onclick = openSummary;
 }
 
 // ---- Varianter -------------------------------------------------------------------
@@ -792,7 +819,7 @@ function renderVariation(anim) {
   v.sans.forEach((s, k) => {
     const b = v.boards[k];
     const num = b.turn ? `<span class="n">${b.fullmoveNumber}.</span>` : k === 0 ? `<span class="n">${b.fullmoveNumber}…</span>` : '';
-    strip += `${num}<div class="mv${v.idx === k + 1 ? ' cur' : ''}" data-ply="${k + 1}">${esc(fig(s))}</div>`;
+    strip += `<div class="mv${v.idx === k + 1 ? ' cur' : ''}" data-ply="${k + 1}">${num}${figHtml(s)}</div>`;
   });
   setStrip(strip, k => { v.idx = k; render(); });
   $('v-close').onclick = () => { S.variation = null; render(); };
@@ -821,7 +848,7 @@ function renderRetry() {
   const opts = { sel: r.sel, dots: r.sel !== null ? new Set(r.board.legalMoves().filter(m => m.from === r.sel).map(m => m.to)) : null };
   const back = { label: 'Tillbaka', icon: 'undo', fn: () => { S.retry = null; render(); } };
   const show = { label: 'Visa lösning', icon: 'eye', fn: () => { r.solution = 'anim'; r.result = null; render(); } };
-  let head = 'Försök igen', txt = `Hitta ett bättre drag för ${who} än ${esc(fig(S.game.sans[r.i]))}.`, tone = '';
+  let head = 'Försök igen', txt = `Hitta ett bättre drag för ${who} än ${figHtml(S.game.sans[r.i])}.`, tone = '';
   let items = [back, show, { label: 'Tips', icon: 'bulb', on: r.hint, fn: () => { r.hint = true; render(); toast('Den markerade pjäsen ska flytta.'); } }];
   let board = r.board;
   if (r.result) {
@@ -843,7 +870,7 @@ function renderRetry() {
     board = r.board.pushed(info.best);
     opts.last = info.best; opts.anim = r.solution === 'anim' ? info.best : null; r.solution = true;
     opts.arrows = []; opts.tints = { [info.best.to]: 'good' }; opts.dots = null; opts.sel = null;
-    head = `${icon('best', 'cbadge')}<span class=\"t\">Lösningen</span>`; txt = esc(fig(r.board.san(info.best))) + ': ' + esc(describeMove(r.board, info.best)) + '.';
+    head = `${icon('best', 'cbadge')}<span class=\"t\">Lösningen</span>`; txt = figHtml(r.board.san(info.best)) + ': ' + esc(describeMove(r.board, info.best)) + '.';
     items = [{ label: 'Tillbaka till granskningen', primary: true, fn: back.fn }];
   }
   draw(board, opts);
@@ -857,7 +884,7 @@ async function retryMove(m) {
   if (!r.board.isLegal(m)) return;
   r.sel = null; r.tries++;
   if (m.eq(info.best)) {
-    r.result = { move: m, ok: true, anim: true, text: `${esc(fig(r.board.san(m)))} är det bästa draget. ${esc(describeMove(r.board, m))}.` };
+    r.result = { move: m, ok: true, anim: true, text: `${figHtml(r.board.san(m))} är det bästa draget. ${esc(describeMove(r.board, m))}.` };
     return render();
   }
   r.result = { move: m, ok: false, thinking: true, anim: true };
@@ -869,12 +896,12 @@ async function retryMove(m) {
   const sign = r.board.turn ? 1 : -1;
   const loss = res ? winPct(info.cp_before * sign) - winPct(res.cp * sign) : 99;
   if (loss < 3) {
-    r.result = { move: m, ok: true, text: `${esc(fig(r.board.san(m)))} fungerar också bra! Motorns förstaval var ${esc(fig(r.board.san(info.best)))}.` };
+    r.result = { move: m, ok: true, text: `${figHtml(r.board.san(m))} fungerar också bra! Motorns förstaval var ${figHtml(r.board.san(info.best))}.` };
   } else {
     let why = 'Det är bättre än i partiet, men det finns ett ännu starkare drag.';
     if (res && res.pv.length) {
       const reply = Move.fromUci(res.pv[0]);
-      if (after.isLegal(reply)) why = `Motståndaren kan svara ${esc(fig(after.san(reply)))}: ${esc(describeMove(after, reply))}.`;
+      if (after.isLegal(reply)) why = `Motståndaren kan svara ${figHtml(after.san(reply))}: ${esc(describeMove(after, reply))}.`;
     }
     r.result = { move: m, ok: false, text: why };
   }
