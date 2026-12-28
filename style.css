@@ -1035,3 +1035,33 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
  .overview .sumbar{margin:4px 0 10px}
  .matchHead{min-height:0}
 }
+
+/* Förklaringen har en egen läsyta. Flikarna följer med vid scrollning. */
+#app.v-review.explaining:not(.noboard) main#panel{
+ flex:1 1 0;mask-image:none;-webkit-mask-image:none;overflow-y:auto;min-height:0;
+}
+#app.explaining.reading .stage{display:none}
+#app.explaining .captured{display:none}
+#app.explaining .stripwrap{height:42px}
+#app.v-review #panel .pad:has(.explain){padding-block:0 12px}
+#app.v-review #panel:has(.explain){scroll-padding-top:62px;overflow-anchor:none}
+.explain{animation:none;margin:0;padding:0 15px 16px;overflow-wrap:anywhere;line-height:1.55}
+.explain .steps{position:sticky;z-index:2;top:0;background:var(--surface);margin:0 -4px 10px;padding:6px 0;border-radius:0;border-bottom:1px solid var(--line)}
+.explain .steps button{font-size:14px;line-height:1.2;padding:6px 3px;border-radius:11px;color:var(--fg-2)}
+.explain .steps button.on{background:var(--accent);color:var(--accent-ink)}
+.explain .lead,.explain .sec p{font-size:16px;line-height:1.55;color:var(--fg);margin:0 0 9px}
+.explain .lead{font-weight:550}
+.explain .lead:first-child{padding-top:14px}
+.explain .sec{margin:16px 0 0}
+.explain .sec h4{font-size:16px;line-height:1.4;margin-bottom:7px;gap:8px}
+.explain .sec .dot{flex:none}
+.explain .sec p.sub,.explain .sec p.step{border-left:2px solid var(--line-strong);padding-left:12px;color:var(--fg-2)}
+.explain .actions .btn{white-space:normal;line-height:1.35;min-width:0;font-size:15px}
+#app.reading .explain .sec p,#app.reading .explain .lead{font-size:17px}
+@media(max-width:370px){
+ .explain{padding-inline:11px}
+ .explain .steps button{font-size:13px}
+}
+@media(max-height:540px) and (max-width:599px){
+ #app.v-review.explaining:not(.noboard):not(.reading) main#panel{flex:none;overflow:visible}
+}
