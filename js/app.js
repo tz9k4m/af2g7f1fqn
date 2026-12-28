@@ -311,7 +311,7 @@ function fitBubbles() {
   if (one && used() > room) one.classList.add('tight');
 }
 
-const avatar = () => `<div class="avatar"><img src="${pieceCode('wN')}" alt=""></div>`;
+const avatar = () => `<div class="avatar"><img src="icons/icon-180.png" alt=""></div>`;
 function bubbleHtml(head, txt, ev = null, tone = '') {
   const pill = ev === null || ev === undefined ? '' : `<span class="ev${ev < 0 ? ' neg' : ''}">${evalText(ev)}</span>`;
   return `<div class="bubble ${tone}">${head ? `<div class="head">${head}${pill}</div>` : ''}${txt ? `<div class="txt">${txt}</div>` : ''}</div>`;
@@ -384,7 +384,7 @@ function renderHome(resetScroll = true) {
   on('h-coach', () => openTab('coach'));
   on('h-acct', openAccounts);
   on('h-fetch', () => openFetch(!S.game));
-  $('h-title').innerHTML = svgIcon('knight') + 'Schackreview';
+  $('h-title').innerHTML = '<img class="brand-mark" src="icons/icon-180.png" alt="">Schackreview';
 
   $('scroll').scrollTop = resetScroll ? 0 : oldTop;
   on('h-train', () => { S.hub = 'train'; renderHome(); });
@@ -614,7 +614,7 @@ function render(anim) {
 function bestAlt(i) {
   if (i < 0 || !S.plies || !S.plies[i]) return null;
   const info = S.plies[i];
-  if (!info.best || info.best.eq(S.game.moves[i]) || info.cls === 'book' || info.cls === 'forced' || !S.game.boards[i].isLegal(info.best)) return null;
+  if (S.game.sans[i].endsWith('#') || !info.best || info.best.eq(S.game.moves[i]) || info.cls === 'book' || info.cls === 'forced' || !S.game.boards[i].isLegal(info.best)) return null;
   return info.best;
 }
 
@@ -632,23 +632,28 @@ function stripHtml() {
     const num = b.turn ? `<span class="n">${b.fullmoveNumber}.</span>` : (i === 0 ? `<span class="n">${b.fullmoveNumber}…</span>` : '');
     const cls = S.plies[i].cls;
     const col = ['inaccuracy', 'mistake', 'miss', 'blunder'].includes(cls) ? ' t-' + cls : '';
-    h += `<div class="mv${S.ply === i + 1 ? ' cur' : ''}${col}" data-ply="${i + 1}">${num}${STRIP_BADGES.has(cls) ? icon(cls) : ''}${figHtml(san)}</div>`;
+    const current = S.ply === i + 1;
+    const label = `${b.fullmoveNumber}. ${b.turn ? 'Vit' : 'Svart'} ${san}, ${CLASS_SV[cls][1]}`;
+    h += `<button type="button" class="mv${current ? ' cur' : ''}${col}" data-ply="${i+1}" aria-current="${current}" aria-label="${esc(label)}" tabindex="${current || (!S.ply && !i) ? 0 : -1}">${num}${STRIP_BADGES.has(cls) ? icon(cls) : ''}${figHtml(san)}</button>`;
   });
   return h;
 }
 
-function setStrip(html, onPick) {
+function setStrip(html, onPick, showMoves = false) {
+  moveListButton.hidden = !showMoves || WIDE.matches;
   const st = $('strip');
+  const focused = st.contains(document.activeElement);
   const keep = st.scrollLeft;
   if (st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; st.scrollLeft = keep; }
   const cur = st.querySelector('.cur');
+  if (focused && showMoves) (cur || st.querySelector('button'))?.focus({preventScroll:true});
   if (!cur && onPick) st.scrollLeft = 0;
   if (cur) {
     const left = st.scrollLeft + cur.getBoundingClientRect().left - st.getBoundingClientRect().left
       + (cur.offsetWidth - st.clientWidth) / 2;
     st.scrollTo({ left, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(left - keep) > 400 ? 'auto' : 'smooth' });
   }
-  st.onclick = e => { const m = e.target.closest('[data-ply]'); if (m && !m.classList.contains('off') && onPick) onPick(+m.dataset.ply); };
+  st.onclick = e => { const m = e.target.closest('[data-ply]'); if (m && (e.detail === 0 || !m.classList.contains('off')) && onPick) onPick(+m.dataset.ply); };
   stripEdges();
 }
 
@@ -679,39 +684,81 @@ function sectionsHtml(sections) {
 }
 
 // Återanvänd samma drag och klassificeringar i datorvyn som på mobilen.
-function moveLedger(panel, boards, pick) {
-  if (!WIDE.matches) return;
-  const moves = [...$('strip').querySelectorAll('.mv[data-ply]')];
-  let rows = '';
-  for (const move of moves) {
+function ledgerRows(boards, include = null) {
+  let rows = '', previous = null, needsBlack = false;
+  for (const move of $('strip').querySelectorAll('.mv[data-ply]')) {
     const k = Number(move.dataset.ply), b = boards[k-1];
-    if (!rows || b.turn) rows += `<span>${b.fullmoveNumber}.</span>${b.turn ? '' : '<span></span>'}`;
+    if (include && !include.has(k)) continue;
+    if (b.fullmoveNumber !== previous) {
+      if (needsBlack) rows += '<span></span>';
+      rows += `<span>${b.fullmoveNumber}.</span>`;
+      if (!b.turn) rows += '<span></span>';
+    }
     const copy = move.cloneNode(true);
     copy.querySelector('.n')?.remove();
-    rows += `<button data-jump="${k}" class="${move.className}" aria-current="${move.classList.contains('cur')}">${copy.innerHTML}</button>`;
+    copy.classList.remove('off');
+    const label = move.getAttribute('aria-label');
+    rows += `<button type="button" data-jump="${k}" class="${copy.className}" aria-current="${move.classList.contains('cur')}"${label ? ' aria-label="'+esc(label)+'"' : ''}>${copy.innerHTML}</button>`;
+    previous = b.fullmoveNumber;
+    needsBlack = b.turn;
   }
-  panel.insertAdjacentHTML('beforeend', `<section class="ledger"><h3>${svgIcon('list')}Draglista</h3>
-    ${rows ? '<div class="turns"><span></span><span>Vit</span><span>Svart</span>'+rows+'</div>' : '<p>Här visas dragen när partiet börjar.</p>'}</section>`);
-  const turns = panel.querySelector('.turns');
+  return rows ? '<span></span><span>Vit</span><span>Svart</span>' + rows : '';
+}
+
+function bindLedger(turns, pick) {
   if (!turns) return;
   turns.onclick = event => {
     const button = event.target.closest('[data-jump]');
     if (button) pick(Number(button.dataset.jump));
   };
   const cur = turns.querySelector('.cur');
-  if (cur) turns.scrollTop = cur.offsetTop - turns.clientHeight/2 + 20;
+  turns.scrollTop = cur ? cur.offsetTop - turns.clientHeight/2 + cur.offsetHeight/2 : 0;
+}
+
+function moveLedger(panel, boards, pick) {
+  if (!WIDE.matches) return;
+  const rows = ledgerRows(boards);
+  panel.insertAdjacentHTML('beforeend', `<section class="ledger"><h3>${svgIcon('list')}Draglista</h3>
+    ${rows ? '<div class="turns">'+rows+'</div>' : '<p>Här visas dragen när partiet börjar.</p>'}</section>`);
+  bindLedger(panel.querySelector('.turns'), pick);
+}
+
+function openMoveList() {
+  stopReplay();
+  const mistakes = new Set(mistakePlies());
+  const label = S.me === null ? 'Misstag' : 'Mina fel';
+  sheet('Draglista', `<div class="move-jumps">
+    <button class="btn" id="jump-first">Start</button>
+    <button class="btn" id="jump-last">Slut</button>
+    <button class="btn" id="jump-errors" aria-pressed="false"${mistakes.size ? '' : ' disabled'}>${label} (${mistakes.size})</button>
+    </div><div class="turns mobile-turns"></div>`);
+  const jump = k => {
+    closeSheet();
+    S.star = false; S.notice = null; S.explainOpen = false;
+    go(k, false);
+  };
+  $('jump-first').onclick = () => jump(0);
+  $('jump-last').onclick = () => jump(n());
+  const toggle = $('jump-errors'), turns = $('sheet-body').querySelector('.mobile-turns');
+  function show(onlyErrors) {
+    toggle.setAttribute('aria-pressed', String(onlyErrors));
+    turns.innerHTML = ledgerRows(S.game.boards, onlyErrors ? mistakes : null);
+    bindLedger(turns, jump);
+  }
+  toggle.onclick = () => show(toggle.getAttribute('aria-pressed') !== 'true');
+  show(false);
 }
 
 function renderReview() {
   const p = S.ply, i = p - 1;
-  setStrip(stripHtml(), k => go(k));
+  setStrip(stripHtml(), k => go(k), true);
   let panel = '';
   const info = p > 0 ? S.plies[i] : null;
   const best = bestAlt(i);
   if (S.notice) {
     setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">${esc(S.notice[0])}</span>`, esc(S.notice[1]), null, 'good'));
   } else if (!info) {
-    setCoach(bubbleHtml('Partiet börjar', 'Stega med Nästa eller svep på brädet. Välj Nästa fel för att hoppa till ett misstag.'));
+    setCoach(bubbleHtml('Partiet börjar', 'Svep på brädet eller tryck på Nästa.'));
   } else if (S.star && best) {
     const b = S.game.boards[i];
     const txt = esc(describeMove(b, best));
@@ -721,13 +768,13 @@ function renderReview() {
     setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">Bättre var ${figHtml(b.san(best))}</span>`, why, info.cp_before, 'good'));
   } else {
     const b = S.game.boards[i], mv = S.game.moves[i];
-    const what = info.cls === 'book' && info.last_book ? 'sista bokdraget' : CLASS_SV[info.cls][0];
+    const what = S.game.sans[i].endsWith('#') ? 'schackmatt' : info.cls === 'book' && info.last_book ? 'sista bokdraget' : CLASS_SV[info.cls][0];
     const head = `${icon(info.cls, 'cbadge')}<span class="t">${figHtml(S.game.sans[i])} är ${what}</span>`;
     setCoach(bubbleHtml(head, esc(shortLine(b, mv, info, S.me)), info.cp_after));
   }
   if (info && S.explainOpen) {
     const d = explained(i);
-    const mover = isMine(i) ? 'Ditt drag' : 'Draget';
+    const mover = S.me !== null && isMine(i) ? 'Ditt drag' : 'Draget';
     // Inledningen återger ibland hela första punkten i genomgången.
     const move = d.sections.filter(s => !s[2] || s[2] === 'warn')
       .map(([title, items, kind]) => [title, items.filter(text => !d.coach.includes(text.trim())), kind])
@@ -776,7 +823,7 @@ function renderReview() {
 
   const canRetry = info && isMine(i) && BAD.includes(info.cls) && info.best;
   const items = [
-    { label: S.explainOpen ? 'Stäng' : 'Förklara', icon: S.explainOpen ? 'close' : 'eye', on: S.explainOpen, disabled: !info, fn: () => {
+    { label: S.explainOpen ? 'Stäng' : 'Förklara', icon: S.explainOpen ? 'close' : 'explain', on: S.explainOpen, disabled: !info, fn: () => {
       stopReplay();
       S.explainOpen = !S.explainOpen; S.step = 'move'; S.star = false; render();
       el.scrollTop = 0;
@@ -822,11 +869,15 @@ function toggleStar() {
 // tryck på knappen hoppar direkt dit. Finns inga fler misstag visas det i stället för att hoppa tillbaka.
 const REPLAY_MAX_MS = 7000, SLOW_FACTOR = 1.5;
 
+function mistakePlies() {
+  return S.plies.flatMap((p, i) => isMine(i) && BIG_MISTAKES.includes(p.cls) ? [i + 1] : []);
+}
+
 function nextMistake() {
   if (!S.plies) return;
   if (S.replay) { const t = S.replay.target; stopReplay(); go(t, false); return; }
-  const mine = S.plies.map((p, i) => i).filter(i => isMine(i) && BIG_MISTAKES.includes(S.plies[i].cls));
-  const next = mine.find(i => i + 1 > S.ply);
+  const mine = mistakePlies();
+  const next = mine.find(k => k > S.ply);
   if (next === undefined) {
     S.star = false; S.explainOpen = false;
     S.notice = mine.length ? ['Inga fler misstag', 'Det var det sista misstaget i partiet. Bra jobbat med genomgången!']
@@ -835,7 +886,7 @@ function nextMistake() {
     render();
     return;
   }
-  startReplay(next + 1);
+  startReplay(next);
 }
 
 function startReplay(target) {
@@ -953,7 +1004,7 @@ function renderVariation(anim) {
   $('v-close').onclick = () => { S.variation = null; render(); };
   const b = v.boards[Math.max(0, v.idx - 1)];
   const txt = m ? esc(describeMove(b, m)) + '.' : 'Startställningen för varianten.';
-  const title = v.kind === 'best' ? 'Det bättre draget' : 'Motståndarens bästa svar';
+  const title = (v.kind === 'best' ? 'Bättre drag' : 'Bästa svaret') + ` · ${v.idx} av ${v.moves.length}`;
   setCoach(bubbleHtml(`<span class="t">${esc(title)}</span>`, txt.charAt(0).toUpperCase() + txt.slice(1)));
   $('panel').innerHTML = '';
   setBar([{ label: 'Tillbaka', icon: 'undo', fn: () => { S.variation = null; render(); } },
@@ -1905,7 +1956,15 @@ $('stripwrap').addEventListener('click', e => {
   if (S.variation) return varStep(d);
   if (S.game && !S.retry) go(S.ply + d);
 });
-document.querySelectorAll('.sarrow').forEach(b => { b.innerHTML = svgIcon(b.dataset.nav); });
+document.querySelectorAll('.sarrow[data-nav]').forEach(b => { b.innerHTML = svgIcon(b.dataset.nav); });
+const moveListButton = document.createElement('button');
+moveListButton.className = 'sarrow move-list-toggle';
+moveListButton.setAttribute('aria-label', 'Öppna draglista');
+moveListButton.setAttribute('aria-haspopup', 'dialog');
+moveListButton.innerHTML = svgIcon('list');
+moveListButton.hidden = true;
+moveListButton.onclick = openMoveList;
+$('stripwrap').prepend(moveListButton);
 document.addEventListener('keydown', e => {
   if (!$('busy').hidden) { if (e.key === 'Escape') $('busy-stop').click(); return; }
   if (!$('sheet').hidden) {

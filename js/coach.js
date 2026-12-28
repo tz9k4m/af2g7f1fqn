@@ -77,30 +77,33 @@ export function describeMove(board, move) {
   const piece = board.pieceAt(move.from);
   let parts;
   if (board.isCastling(move)) parts = ['kungen rockerar'];
+  else if (board.isEnPassant(move)) parts = [`bonden slår en passant på ${sqn(move.to)}`];
   else if (board.isCapture(move)) {
-    const taken = board.isEnPassant(move) ? PAWN : board.pieceTypeAt(move.to);
-    parts = [`${NAME[piece.type]} slår ${INDEF[taken]} på ${sqn(move.to)}`];
+    const taken = board.pieceTypeAt(move.to);
+    parts = [`${NAME[piece.type]} slår ${NAME[taken]} på ${sqn(move.to)}`];
   } else parts = [`${NAME[piece.type]} går till ${sqn(move.to)}`];
-  if (move.promotion) parts.push(`och blir ${INDEF[move.promotion]}`);
+  if (move.promotion) parts.push(`och blir ${move.promotion === ROOK ? 'ett' : 'en'} ${INDEF[move.promotion]}`);
   const after = board.pushed(move);
-  if (after.isCheckmate()) { parts.push('och det är schack matt'); return parts.join(' '); }
+  if (after.isCheckmate()) { parts.push('och sätter matt'); return parts.join(' '); }
   if (after.isCheck()) parts.push('med schack');
-  const targets = targetsOf(after, move.to, piece.color, piece);
-  if (targets.length >= 2 || (targets.length && after.isCheck())) {
-    const what = (after.isCheck() ? ['kungen'] : []).concat(targets.map(([s, pt]) => `${INDEF[pt]} på ${sqn(s)}`));
-    parts.push('och angriper ' + what.join(' och ') + ' samtidigt (en gaffel)');
+  const targets = targetsOf(after, move.to, piece.color, after.pieceAt(move.to));
+  // Vid avdragsschack är det inte nödvändigtvis den flyttade pjäsen som angriper kungen.
+  const directCheck = after.isCheck() && after.attacks(move.to).includes(after.king(!piece.color));
+  if (targets.length >= 2 || (targets.length && directCheck)) {
+    const what = (directCheck ? ['kungen'] : []).concat(targets.map(([s, pt]) => `${NAME[pt]} på ${sqn(s)}`));
+    parts.push('och gafflar ' + joinWords(what));
   } else if (targets.length) {
     const [s, pt] = targets[0];
-    parts.push(`och hotar ${INDEF[pt]} på ${sqn(s)}`);
+    parts.push(`och hotar ${NAME[pt]} på ${sqn(s)}`);
   }
   return parts.join(' ');
 }
 
 // Vinstchans i procent (för den som drar) till vanliga ord.
 export function chanceWords(win) {
-  for (const [limit, words] of [[85, 'vinnande'], [65, 'klart bättre'], [55, 'lite bättre'], [45, 'ungefär jämnt'],
+  for (const [limit, words] of [[85, 'på vinst'], [65, 'klart bättre'], [55, 'lite bättre'], [45, 'ungefär jämnt'],
     [35, 'lite sämre'], [15, 'klart sämre']]) if (win >= limit) return words;
-  return 'förlorande';
+  return 'på förlust';
 }
 
 // Beskrivning först, notationen inom parentes: "springaren går till f3 (Nf3)".
@@ -149,40 +152,30 @@ export function whySentences(board, move, sub = false, pv = null, who = 'du') {
   const pre = sub ? '  ' : '';
   if (after.isCheckmate()) return [pre + 'Det är schack matt direkt, och partiet är slut.'];
   const out = [];
-  const canBeTaken = hanging(after, color).some(([s]) => s === move.to);
+  // En försvarad pjäs kan slås tillbaka. En bunden angripare får däremot inte alltid slå.
+  const canBeTaken = after.legalMoves().some(m => m.to === move.to || (piece.type === PAWN && Math.abs(move.to - move.from) === 16 && after.isEnPassant(m)));
   if (board.isCapture(move)) {
     const taken = board.isEnPassant(move) ? PAWN : board.pieceTypeAt(move.to);
-    out.push(canBeTaken
-      ? `Den slår ${PIECE_WORDS[taken][0]}. Motståndaren kan slå tillbaka, så det blir ett byte.`
-      : `Den vinner ${PIECE_WORDS[taken][0]}, och motståndaren kan inte slå tillbaka direkt.`);
+    const capture = board.isEnPassant(move) ? 'Bonden slår en passant' : `${cap(NAME[piece.type])} slår ${PIECE_WORDS[taken][0]}`;
+    out.push(`${capture}. Ett direkt återslag är ${canBeTaken ? 'möjligt' : 'inte möjligt'}.`);
   }
-  if (board.isCastling(move)) out.push('Kungen kommer i säkerhet bakom bönderna, och tornet kommer in i spelet.');
+  if (board.isCastling(move)) out.push('Rockaden flyttar kungen åt sidan och får ut tornet.');
   else if (board.fullmoveNumber <= 12 && isDevelopment(board, move)) {
     out.push(`Den får ut ${NAME[piece.type]} från baslinjen, så att en pjäs till är med i spelet.`);
   }
   const center = newCenter(board, after, color);
   if (center.length) {
-    out.push(`Den tar kontroll över ${joinWords(center)} i mitten av brädet. `
-      + 'Den som styr mitten har mer plats och når båda sidor av brädet snabbare.');
+    out.push(`Draget ger kontroll över ${joinWords(center)} i centrum.`);
   }
-  if (after.isCheck()) out.push('Den ger schack, så motståndaren måste lägga nästa drag på att skydda kungen.');
-  for (const s of after.attacks(move.to)) {
-    const q = after.pieceAt(s);
-    if (q && q.color !== color && q.type !== KING
-        && (VALUE[q.type] > VALUE[piece.type] || !after.attackers(q.color, s).length)) {
-      out.push(`Den hotar ${INDEF[q.type]} på ${sqn(s)}, som måste flyttas eller skyddas.`);
-      break;
-    }
+  if (after.isCheck()) out.push('Schacken måste pareras direkt.');
+  const moved = after.pieceAt(move.to);
+  const target = targetsOf(after, move.to, color, moved)[0];
+  if (target) {
+    const [s, pt] = target;
+    out.push(`${cap(NAME[moved.type])} angriper ${NAME[pt]} på ${sqn(s)}.`);
   }
-  if (piece.type === PAWN && !board.isCapture(move)) {
-    for (const s of after.attacks(move.to)) {
-      const q = after.pieceAt(s);
-      if (q && q.color !== color && q.type === PAWN) { out.push(`Den angriper bonden på ${sqn(s)} och försöker öppna linjer.`); break; }
-    }
-  }
-  if (canBeTaken && !board.isCapture(move)) {
-    out.push(`${cap(NAME[piece.type])} kan slås där den står, men motorn ser att det lönar sig ändå, `
-      + 'till exempel för att du får tillbaka materialet eller får ett starkt angrepp.');
+  if (canBeTaken && !board.isCapture(move) && hanging(after, color).some(([s]) => s === move.to)) {
+    out.push(`${cap(NAME[moved.type])} kan slås på ${sqn(move.to)}. Räkna på fortsättningen innan du väljer draget.`);
   }
   const idea = pv ? ideaSentence(board, pv, who) : null;
   if (idea) out.push(idea);
@@ -202,7 +195,7 @@ export function contrast(board, played, best, info, mover) {
   if (info.reply_pv.length) {
     const [swing, end] = materialAfter(aPlayed, info.reply_pv, color);
     const t = tradeText(aPlayed, end, color, mover);
-    if (swing <= -1 && t) out.push(`Efter ${san} kan motståndaren vinna material: ${t}.`);
+    if (swing <= -1 && t) out.push(`Efter ${san} ${t} i motorns variant.`);
   }
   if (!out.length) {
     if (newCenter(board, aBest, color).length && !newCenter(board, aPlayed, color).length) out.push(`${san} tog ingen ny ruta i mitten.`);
@@ -231,7 +224,7 @@ export function shortLine(board, move, info, meColor = null) {
   const cls = info.cls;
   const after = board.pushed(move);
   const best = info.best && !info.best.eq(move) ? info.best : null;
-  if (after.isCheckmate()) return 'Schack matt!';
+  if (after.isCheckmate()) return colorName(color) + ' vinner partiet.';
   if (cls === 'forced') return 'Det fanns inget annat lagligt drag.';
   if (cls === 'book') {
     return info.last_book ? 'Sista draget från öppningsteorin. Härifrån gäller det att tänka själv.'
@@ -241,7 +234,7 @@ export function shortLine(board, move, info, meColor = null) {
     if (best && board.pushed(best).isCheckmate()) return `${cap(mover)} missade matt i ett med ${board.san(best)}.`;
     if (info.reply_pv.length) {
       const [swing, end] = materialAfter(after, info.reply_pv, color, 6);
-      if (end.isCheckmate()) return `Det ger ${other} en väg till schack matt.`;
+      if (end.isCheckmate()) return `${colorName(!end.turn)} kan sätta matt i den här varianten.`;
       const lost = netLost(after, end, color);
       if (swing <= -2 && lost) return `Det ger ${other} chansen att vinna ${lost}.`;
     }
@@ -254,7 +247,7 @@ export function shortLine(board, move, info, meColor = null) {
     }
     if (best && board.isCapture(best)) {
       const taken = board.isEnPassant(best) ? PAWN : board.pieceTypeAt(best.to);
-      return `Bättre var att slå ${INDEF[taken]} på ${sqn(best.to)} (${board.san(best)}).`;
+      return `Bättre var att slå ${NAME[taken]} på ${sqn(best.to)} (${board.san(best)}).`;
     }
     if (best) return `Bättre var ${board.san(best)}: ${describeMove(board, best)}.`;
     return 'Det fanns ett bättre drag.';
@@ -279,13 +272,20 @@ export function deepExplain(board, move, info, meColor = null) {
   const best = info.best && !info.best.eq(move) ? info.best : null;
   const reply = info.reply_pv.length ? info.reply_pv[0] : null;
   const heur = explain(board, move);
+  const mine = meColor === null || meColor === color;
+  if (after.isCheckmate()) {
+    return {
+      coach: `${san} är schackmatt. ${colorName(color)} vinner.`,
+      sections: [['Vad som hände', ['Kungen står i schack och inget lagligt drag kan rädda den.'], null]],
+      reply: null, best: null, mine, focus_best: false, best_pv: [], reply_pv: [], marks: heur.marks,
+    };
+  }
 
   const lines = cls === 'book' ? [`${san} är ${info.last_book ? 'det sista bokdraget' : 'ett bokdrag'}.`]
     : [`${san} är ${CLASS_SV[cls][0]}.`];
-  const mine = meColor === null || meColor === color;
   const bestMates = !!best && board.pushed(best).isCheckmate();
   if ((cls === 'miss' || bestMates) && best) {
-    const who = mine ? 'Du' : cap(mover);
+    const who = cap(mover);
     lines.push(`${who} kunde ha spelat ${board.san(best)}` + (bestMates ? ', och det hade varit schack matt!' : `: ${describeMove(board, best)}.`));
   } else if (BAD.includes(cls) && reply) {
     const [swing, end] = materialAfter(after, info.reply_pv, color);
@@ -300,28 +300,31 @@ export function deepExplain(board, move, info, meColor = null) {
     lines.push(txt);
   }
   if (best && cls !== 'book' && mine && !(cls === 'miss' || bestMates)) lines.push(`Bättre var ${board.san(best)}.`);
-  else if (cls === 'book' && heur.better.length) lines.push(heur.better[0]);
-  else if (!BAD.includes(cls) && heur.did.length) lines.push(heur.did[0]);
   const coach = lines.join(' ');
 
   const sections = [];
   const wb = chanceWords(info.win_before), wa = chanceWords(info.win_after);
   const pct = `(vinstchans ${info.win_before.toFixed(0)} % → ${info.win_after.toFixed(0)} %)`;
-  const happened = [wb === wa ? `Ställningen är ungefär densamma: ${mover} står ${wa} ${pct}.`
-    : `Före draget stod ${mover} ${wb}, efter draget står ${mover} ${wa} ${pct}.`];
+  const happened = [wb === wa ? `${cap(mover)} står fortfarande ${wa} ${pct}.`
+    : `${cap(mover)} gick från att stå ${wb} till att stå ${wa} ${pct}.`];
   if (BAD.includes(cls)) {
     happened.push({
       inaccuracy: 'Inget stort fel, men det fanns ett bättre drag och ställningen blev lite sämre.',
-      mistake: 'Det här tappar ungefär en till två bönder i värde och ger motståndaren chansen att ta över.',
-      blunder: 'Ett allvarligt fel. Oftast försvinner en pjäs eller så hamnar kungen i fara.',
-      miss: 'Motståndaren hade just gjort ett misstag, men chansen att straffa det försvann.',
+      mistake: 'Draget försämrar ställningen tydligt jämfört med motorns förstaval.',
+      blunder: 'Draget försämrar ställningen kraftigt. Titta på motståndarens bästa svar.',
+      miss: `${cap(mover)} utnyttjade inte misstaget i förra draget.`,
     }[cls]);
   }
   sections.push(['Vad som hände', happened, null]);
 
   const actor = c => (meColor === null ? colorName(c) : c === meColor ? 'Du' : 'Motståndaren');
 
-  if (reply) {
+  if (reply && after.pushed(reply).isCheckmate()) {
+    sections.push([`Vad ${other} kan göra nu`, [
+      `${actor(!color)} sätter matt med ${after.san(reply)}.`,
+      'Kungen kan inte fly och det går varken att slå den schackande pjäsen eller att gå emellan.'
+    ], 'threat']);
+  } else if (reply) {
     let items = [`Bästa svaret: ${moveText(after, reply)}.`];
     items = items.concat(whySentences(after, reply, true, info.reply_pv, other));
     if (info.reply_pv.length > 1) {
@@ -330,13 +333,15 @@ export function deepExplain(board, move, info, meColor = null) {
     }
     const [swing, end] = materialAfter(after, info.reply_pv, color);
     const t = tradeText(after, end, color, mover);
-    if (end.isCheckmate()) items.push(`Det slutar med schack matt mot ${end.turn === color ? mover : other}.`);
-    else if (swing !== 0 && t) items.push(`Resultat: ${t}.`);
-    items.push(`Efter det står ${mover} ${chanceWords(info.win_after)}.`);
+    if (end.isCheckmate()) items.push(`${actor(!end.turn)} sätter matt i den här varianten.`);
+    else if (swing !== 0 && t) items.push(`I den här varianten ${t}.`);
     sections.push([`Vad ${other} kan göra nu`, items, 'threat']);
   }
 
-  if (best) {
+  if (bestMates) {
+    sections.push(['Matt i ett', [`${cap(mover)} kunde ha avgjort direkt med ${board.san(best)}.`,
+      'Efter draget finns inget lagligt svar på schacken.'], 'best']);
+  } else if (best) {
     const bestSan = board.san(best);
     let items = [`Bättre drag: ${moveText(board, best)}.`, 'Varför det är bättre:'];
     items = items.concat(whySentences(board, best, true, info.best_pv, mover));
@@ -346,8 +351,8 @@ export function deepExplain(board, move, info, meColor = null) {
       items = items.concat(lineSteps(board, info.best_pv, actor));
     }
     const [swing, end] = materialAfter(board, info.best_pv, color);
-    if (end.isCheckmate()) items.push('Det hade slutat med schack matt.');
-    else if (swing >= 1) items.push(`Resultat: ${tradeText(board, end, color, mover)}.`);
+    if (end.isCheckmate()) items.push(`${actor(!end.turn)} sätter matt i den här varianten.`);
+    else if (swing >= 1) items.push(`I den här varianten ${tradeText(board, end, color, mover)}.`);
     if (wb !== wa) items.push(`Med ${bestSan} hade ${mover} stått ${wb} i stället för ${wa}.`);
     sections.push([`Vad ${mover} kunde ha gjort i stället`, items, 'best']);
   }

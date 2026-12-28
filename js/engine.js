@@ -30,6 +30,7 @@ export function totalAccuracy(values) {
 
 // Värdering sett från vit, som chess.com visar den.
 export function fmtEval(cp) {
+  if (Math.abs(cp) === MATE) return cp > 0 ? '1–0' : '0–1';
   if (Math.abs(cp) >= MATE - 100) {
     const n = MATE - Math.abs(cp);
     return `${cp > 0 ? '' : '-'}M${Math.max(n, 1)}`;
@@ -63,11 +64,13 @@ export function classifyAll(boards, moves, headers, pos) {
     const sign = color ? 1 : -1;
     const before = pos[i].cp * sign, after = pos[i + 1].cp * sign;
     const best = pos[i].pv.length ? Move.fromUci(pos[i].pv[0]) : null;
-    const isBest = mv.eq(best);
+    const mate = i === moves.length - 1 && boards[i+1].isCheckmate();
+    const isBest = mate || mv.eq(best);
     const loss = isBest ? 0 : Math.max(0, winPct(before) - winPct(after));
     const prev = plies.length ? plies[plies.length - 1].cls : null;
     let cls;
-    if (b.legalMoves().length === 1) cls = 'forced';
+    if (mate) cls = 'best';
+    else if (b.legalMoves().length === 1) cls = 'forced';
     else if ((i < book || (i < 24 && boards[i + 1].epd() in BOOK)) && loss < 5) cls = 'book';
     else if (isBest) {
       cls = 'best';
