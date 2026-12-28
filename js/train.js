@@ -138,7 +138,7 @@ export class Trainer {
   async engine(board, ms) {
     const t = this.token;
     let r;
-    try { r = await this.host.analyse(board.fen(), ms); } catch (e) { this.setBubble('Stockfish svarade inte', String(e.message || e)); return null; }
+    try { r = await this.host.analyse(board.fen(), ms); } catch (e) { if (this.token === t) this.setBubble('Stockfish svarade inte', String(e.message || e)); return null; }
     if (this.token !== t) return null;
     return { cp: this.userColor ? r.cp : -r.cp, pv: r.pv.map(Move.fromUci) };
   }
@@ -257,6 +257,7 @@ export class Trainer {
   stopClock() { if (this.clock) { clearInterval(this.clock); this.clock = null; } if (this.pz) this.pz.stopped = true; this.bubble.clock = false; }
 
   loadPuzzle(p, label = null) {
+    this.token++;
     clearTimeout(this.autoTimer); this.autoTimer = null;
     if (this.host.confirm) this.host.confirm(0);
     this.stopClock();
@@ -339,7 +340,7 @@ export class Trainer {
     this.later(800, () => { if (this.pz.wrong === w && !w.pv) this.setBubble('✕ Felaktig', `${san} fungerar inte här. Jag tittar på varför …`, 'bad'); });
     const after = this.board;
     const info = await this.engine(after, 300);
-    if (this.pz.wrong !== w) return;
+    if (this.pz?.wrong !== w) return;
     if (!info) return this.setBubble('✕ Felaktig', `${san} fungerar inte här.`, 'bad');
     w.pv = info.pv;
     this.setBubble('✕ Felaktig', wrongReason(before, move, after, info.pv, this.pz.themes), 'bad');
@@ -396,7 +397,7 @@ export class Trainer {
   }
   hintLabel() { return this.rings.length ? 'Visa draget' : 'Ledtråd'; }
   puzzleSolution() {
-    if (this.pz.idx >= this.pz.moves.length) return;
+    if (this.pz.idx >= this.pz.moves.length || (this.locked && !this.pz.wrong)) return;
     if (this.pz.wrong) {
       const w = this.pz.wrong;
       this.token++;
@@ -415,6 +416,7 @@ export class Trainer {
       this.pz.idx++;
       this.later(900, step);
     };
+    this.setActions([['Nästa pussel', () => this.nextPuzzle()]]);
     this.write([['Lösningen:', 'h']], true);
     step();
   }
@@ -457,6 +459,7 @@ export class Trainer {
   autoNextMode() { return store.get('pz_autonext', 'off'); }
   autoNext(ms, back) {
     const pz = this.pz;
+    this.autoBack = back;
     this.host.confirm(ms, pz.failed ? 'wait' : 'ok');
     const timer = setTimeout(() => { if (this.pz === pz && this.autoTimer === timer) { this.autoTimer = null; this.nextPuzzle(); } }, ms);
     this.autoTimer = timer;
@@ -1172,7 +1175,7 @@ export class Trainer {
     }
     h += '<div class="pad">';
     if (this.list) {
-      h += '<div class="tlist">' + this.list.entries.map(([label, sub], k) => `<div class="titem${k === this.list.selected ? ' rec' : ''}" data-item="${k}"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`).join('') + '</div>';
+      h += '<div class="tlist">' + this.list.entries.map(([label, sub], k) => `<button type="button" class="titem${k === this.list.selected ? ' rec' : ''}" data-item="${k}"><b>${esc(label)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</button>`).join('') + '</div>';
     }
     h += '<div class="trows" id="t-rows">' + this.rows.map(([text, tag]) => {
       if (tag === 'chart') return chartSvg(text);
@@ -1187,6 +1190,7 @@ export class Trainer {
     root.querySelectorAll('[data-autonext]').forEach(e => {
       e.onclick = () => {
         store.set('pz_autonext', e.dataset.autonext);
+        if (this.autoTimer && e.dataset.autonext !== 'always') return this.pauseAutoNext(this.autoBack);
         root.querySelectorAll('[data-autonext]').forEach(x => { x.classList.toggle('on', x === e); x.setAttribute('aria-checked', x === e); });
       };
     });

@@ -5,6 +5,8 @@ export class Engine {
   constructor(url = 'js/stockfish-18-lite-single.js') {
     this.w = new Worker(url);
     this.listeners = [];
+    this.w.onerror = () => this.fail('Stockfish kunde inte starta. Kontrollera anslutningen och försök igen.');
+    this.w.onmessageerror = () => this.fail('Kunde inte läsa svaret från Stockfish.');
     this.w.onmessage = e => {
       const line = typeof e.data === 'string' ? e.data : '';
       for (const f of this.listeners.slice()) f(line);
@@ -16,15 +18,30 @@ export class Engine {
       return this._until('isready', 'readyok');
     });
   }
-  send(c) { this.w.postMessage(c); }
+  fail(message) {
+    if (this.failed) return;
+    this.failed = new Error(message);
+    this.w.terminate();
+    this.rejectCurrent?.(this.failed);
+  }
+  send(c) { if (this.failed) throw this.failed; this.w.postMessage(c); }
   _until(cmd, prefix, onLine) {
-    return new Promise(resolve => {
+    if (this.failed) return Promise.reject(this.failed);
+    return new Promise((resolve,reject) => {
+      const ms = Number(cmd.match(/movetime (\d+)/)?.[1] || 0);
+      const timer = setTimeout(() => this.fail('Stockfish svarade inte i tid. Försök igen.'), ms + 45000);
+      const clean = () => {
+        clearTimeout(timer);
+        this.listeners.splice(this.listeners.indexOf(f),1);
+        this.rejectCurrent = null;
+      };
+      this.rejectCurrent = err => { clean(); reject(err); };
       const f = line => {
         if (onLine) onLine(line);
-        if (line.startsWith(prefix)) { this.listeners.splice(this.listeners.indexOf(f), 1); resolve(line); }
+        if (line.startsWith(prefix)) { clean(); resolve(line); }
       };
       this.listeners.push(f);
-      this.send(cmd);
+      try { this.send(cmd); } catch (e) { this.rejectCurrent(e); }
     });
   }
   // Allmän sökning. multipv: antal varianter. elo: spela med begränsad styrka (UCI_LimitStrength).
@@ -60,9 +77,11 @@ export class Engine {
     const { lines } = await this.search(fen, { ms });
     return { cp: lines[0] ? lines[0].score : 0, pv: lines[0] ? lines[0].pv : [], second: lines[1] ? lines[1].score : null };
   }
-  async analysePositions(boards, progress, ms = 250) {
+  async analysePositions(boards, progress, ms = 250, signal) {
+    const check = () => { if (signal?.aborted) throw new DOMException('Avbruten', 'AbortError'); };
     const pos = [];
     for (const [k, b] of boards.entries()) {
+      check();
       if (b.isCheckmate()) pos.push({ cp: b.turn ? -MATE : MATE, pv: [], second: null });
       else if (b.isGameOver()) pos.push({ cp: 0, pv: [], second: null });
       else pos.push(await this.analyse(b.fen(), ms));
@@ -77,9 +96,11 @@ export class Engine {
     }
     let done = 0;
     for (const k of [...redo].sort((a, b) => a - b)) {
+      check();
       if (progress) progress(++done, redo.size, true);
       if (!boards[k].isGameOver()) pos[k] = await this.analyse(boards[k].fen(), ms * 4);
     }
+    check();
     return pos;
   }
 }

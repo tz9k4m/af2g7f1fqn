@@ -20,8 +20,12 @@ const ARROW = { best: 'rgba(129,182,76,.88)', threat: 'rgba(229,72,52,.82)', mov
 const MS_PER_POS = 250;
 
 const $ = id => document.getElementById(id);
-const WIDE = matchMedia('(min-width: 820px) and (min-aspect-ratio: 1/1)');
-WIDE.addEventListener?.('change', () => requestAnimationFrame(fitBoard));
+const WIDE = matchMedia('(min-width: 820px) and (min-aspect-ratio: 1/1), (min-width:600px) and (max-height:540px)');
+WIDE.addEventListener?.('change', () => requestAnimationFrame(() => {
+  if (S.tab === 'review') render();
+  else if (act()?.mode) trainPanel(true);
+  fitBoard();
+}));
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const evalText = cp => fmtEval(cp).replace('.', ',').replace('-', '−');
 
@@ -30,7 +34,10 @@ const S = {
   explainOpen: false, step: 'move', star: false, notice: null, replay: null, sumOpen: false, variation: null, retry: null, cache: {},
 };
 let engine = null;
-const getEngine = () => (engine ||= new Engine());
+function getEngine() {
+  if (!engine || engine.failed) engine = new Engine();
+  return engine;
+}
 
 // ---- Brädet ---------------------------------------------------------------------
 
@@ -232,6 +239,7 @@ function header(title, { back = true, close = false, right = [] } = {}) {
 
 function layout({ board = true, evalbar = true, strip = true } = {}) {
   const c = $('app').classList;
+  if (!board) $('stage').style.width = '';
   c.toggle('noboard', !board);
   c.toggle('noeval', !evalbar);
   c.toggle('nostrip', !strip);
@@ -244,6 +252,11 @@ function layout({ board = true, evalbar = true, strip = true } = {}) {
 function fitBoard() {
   const app = $('app'), sc = $('scroll');
   if (app.classList.contains('noboard') || app.classList.contains('v-home')) return;
+  const nav = S.tab === 'review' ? (S.variation ? [S.variation.idx,S.variation.moves.length] : [S.ply,n()]) :
+    S.tab === 'coach' && coach?.cg ? [coach.viewK ?? coach.plies(), coach.plies()] : null;
+  for (const button of $('stripwrap').querySelectorAll('[data-nav]')) {
+    button.disabled = !!nav && (button.dataset.nav === 'prev' ? nav[0] <= 0 : nav[0] >= nav[1]);
+  }
   const outer = el => {
     if (!el.offsetHeight) return 0;
     const cs = getComputedStyle(el);
@@ -259,13 +272,16 @@ function fitBoard() {
   if (WIDE.matches) {
     // Brett fönster: brädet till vänster och panelen till höger, som en enhet mitt i fönstret.
     const head = $('h-title').parentElement.offsetHeight;
-    size = Math.floor(Math.min(app.clientWidth - 400 - 28 - 48, Math.max(160, app.clientHeight - head - stageOnly - 16)));
+    const css = getComputedStyle(app);
+    const room = app.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - (matchMedia('(max-height:540px)').matches ? 332 : 428);
+    size = Math.floor(Math.min(room, Math.max(134, app.clientHeight - head - stageOnly - 16 - parseFloat(getComputedStyle(app).paddingTop))));
   } else {
     const others = stageOnly + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0);
     size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(220, sc.clientHeight - others - 4)));
   }
   if (boardEl.style.width !== size + 'px') boardEl.style.width = size + 'px';
   $('stage').style.width = WIDE.matches ? size + 'px' : '';
+  if (!$('app').classList.contains('nostrip')) stripEdges();
   fitOptional();
   fitBubbles();
 }
@@ -321,6 +337,7 @@ function setBar(items) {
   });
   bar.classList.toggle('two', two);
   bar.innerHTML = h;
+  requestAnimationFrame(fitBoard);
   bar.querySelectorAll('[data-b]').forEach(e => { e.onclick = () => all[+e.dataset.b].fn(); });
 }
 
@@ -342,7 +359,7 @@ function setTabbar(active) {
   tb.hidden = !active;
   if (!active) return;
   const items = [['start', 'home', 'Start'], ['review', 'review', 'Granska'], ['coach', 'knight', 'Coach'], ['train', 'target', 'Träning']];
-  tb.innerHTML = items.map(([k, ic, label]) => `<button data-tab="${k}" class="${k === active ? 'on' : ''}">${svgIcon(ic)}<span>${label}</span></button>`).join('');
+  tb.innerHTML = items.map(([k, ic, label]) => `<button data-tab="${k}" ${k === active ? 'aria-current="page"' : ''} class="${k === active ? 'on' : ''}">${svgIcon(ic)}<span>${label}</span></button>`).join('');
   tb.querySelectorAll('[data-tab]').forEach(b => {
     b.onclick = () => {
       const k = b.dataset.tab;
@@ -353,7 +370,8 @@ function setTabbar(active) {
   });
 }
 
-function renderHome() {
+function renderHome(resetScroll = true) {
+  const oldTop = $('scroll').scrollTop;
   const hub = S.hub || 'start';
   header(hub === 'train' ? 'Träning' : 'Schackreview', { back: false, right: [
     { icon: 'person', label: 'Mina konton', fn: openAccounts }, { icon: 'gear', label: 'Inställningar', fn: openSettings }] });
@@ -363,16 +381,16 @@ function renderHome() {
   on('h-review', () => (S.game ? openTab('review') : openFetch()));
   on('h-coach', () => openTab('coach'));
   on('h-acct', openAccounts);
-  on('h-fetch', () => { openFetch(); if (!S.game) $('f-pgn').focus(); });
+  on('h-fetch', () => openFetch(!S.game));
   $('h-title').innerHTML = svgIcon('knight') + 'Schackreview';
 
-  $('scroll').scrollTop = 0;
+  $('scroll').scrollTop = resetScroll ? 0 : oldTop;
   on('h-train', () => { S.hub = 'train'; renderHome(); });
   on('h-plan', () => openTab('train', 'plan'));
   home.querySelectorAll('[data-m]').forEach(e => { e.onclick = () => openTab('train', e.dataset.m); });
   $('bar').innerHTML = '';
   setTabbar(hub);
-  if (hub === 'train' && !trainer) loadData().then(() => { if (S.tab === 'home' && S.hub === 'train') renderHome(); });
+  if (hub === 'train' && !trainer) loadData().then(() => { if (S.tab === 'home' && S.hub === 'train') renderHome(false); }).catch(() => { if (S.hub === 'train' && S.tab === 'home') toast('Kunde inte läsa träningsdata. Välj en övning för att försöka igen.'); });
 }
 
 function startHubHtml() {
@@ -399,6 +417,7 @@ function startHubHtml() {
   </div>`;
 }
 function coachSub() {
+  if (coach?.cg && !coach.cg.over) return 'Fortsätt partiet · nivå ' + coach.cg.elo;
   const c = store.get('coach_prefs', null);
   return c && c.elo ? `Senast: nivå ${c.elo}${c.tc && c.tc !== 'none' ? ', ' + c.tc.replace('+', ' + ') : ''}` : 'Ett parti mot coachen på din nivå';
 }
@@ -418,13 +437,15 @@ function streakDays(st) {
 // Träningsnavet: ett stort huvudval (Dagens pass), framstegen direkt synliga och några få kort per syfte.
 function trainHubHtml() {
   const st = store.get('traning', {});
-  const nextUp = trainer ? trainer.nextGoal() : null;
+  const nextUp = trainer?.nextGoal();
+  const started = trainer?.planGoals().some(([,done,goal]) => goal && done > 0) || false;
+  const complete = !!trainer && !nextUp;
   const streak = streakDays(st);
   const due = trainer ? trainer.dueMistakes().length : null;
   let html = `<div class="vista practice"><div class="kicker">${svgIcon('target')}Träning</div>
-    <h2>${nextUp ? 'Fortsätt träna' : 'Dagens pass'}</h2>
-    <p>${esc(nextUp ? 'Nästa övning · '+nextUp : 'Öva i cirka 30 minuter med uppgifter anpassade efter dina partier.')}</p>
-    <div class="actions"><button id="h-plan">${svgIcon('play')}${nextUp ? 'Fortsätt' : 'Starta pass'}</button></div></div>
+    <h2>${complete ? 'Passet är klart' : started ? 'Fortsätt träna' : 'Dagens pass'}</h2>
+    <p>${esc(complete ? 'Alla dagens träningsmål är avklarade.' : started ? 'Nästa övning · '+nextUp : 'Öva i cirka 30 minuter med uppgifter anpassade efter dina partier.')}</p>
+    <div class="actions"><button id="h-plan">${svgIcon('play')}${complete ? 'Visa pass' : started ? 'Fortsätt' : 'Starta pass'}</button></div></div>
     <div class="progressrow trainingStats">
       <button data-m="tactics">${svgIcon('trophy')}<span>Pusselrating<b>${Math.round(st.puzzle_rating || 600)}</b></span></button>
       <button data-m="stats">${svgIcon('fire')}<span>Träningssvit<b>${streak} ${streak === 1 ? 'dag' : 'dagar'}</b></span></button>
@@ -468,11 +489,15 @@ function openSettings(section = null) {
     </div>
     <div class="set-h">Granskning</div>
     <div class="setlist">
-      <div class="setrow"><span><b>Tempo för Nästa misstag</b><small>Hur fort partiet spelas fram</small></span>${seg('replay', [['fast', 'Snabbt'], ['normal', 'Normalt'], ['slow', 'Lugnt']])}</div>
+      <div class="setrow"><span><b>Tempo för Nästa fel</b><small>Hur fort partiet spelas fram</small></span>${seg('replay', [['fast', 'Snabbt'], ['normal', 'Normalt'], ['slow', 'Lugnt']])}</div>
     </div>
     <div class="set-h" id="s-about">Om och licenser</div>
     <div class="lic">${licensesHtml()}</div>`);
   const body = $('sheet-body');
+  body.querySelectorAll('.setrow').forEach(row => {
+    const control = row.querySelector('input,select');
+    if (control) control.setAttribute('aria-label',row.querySelector('b').textContent);
+  });
   body.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { setPref('theme', b.dataset.theme); body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
   body.querySelectorAll('[data-pieces]').forEach(b => {
     b.onclick = async () => {
@@ -488,7 +513,13 @@ function openSettings(section = null) {
   $('s-pack').onchange = e => { setPref('pack', e.target.value); setTimeout(() => sound.play('move-self', true), 250); };
   $('s-vol').oninput = e => { e.target.style.setProperty('--p', e.target.value + '%'); setPref('volume', +e.target.value / 100); };
   $('s-vol').onchange = () => sound.play('move-self', true);
-  $('s-test').onclick = () => ['move-self', 'capture', 'castle', 'move-check', 'mate'].forEach((k, i) => setTimeout(() => sound.play(k, true), i * 420));
+  const demo = [];
+  const stopDemo = () => demo.splice(0).forEach(clearTimeout);
+  onSheetClose = stopDemo;
+  $('s-test').onclick = () => {
+    stopDemo();
+    ['move-self','capture','castle','move-check','mate'].forEach((k,i) => demo.push(setTimeout(() => sound.play(k,true),i*420)));
+  };
   if (section === 'about') $('s-about').scrollIntoView();
 }
 
@@ -502,7 +533,7 @@ function licensesHtml() {
 }
 
 onPrefs(k => {
-  if (k === 'pieces') { refreshPieces(); if (S.tab === 'home') renderHome(); else render(); }
+  if (k === 'pieces') { refreshPieces(); if (S.tab === 'home') renderHome(false); else render(); }
   if (k === 'coords' || k === 'theme') fitBoard();
 });
 
@@ -521,7 +552,12 @@ function render(anim) {
   $('app').classList.toggle('v-review', S.tab === 'review');
   if (S.tab !== 'coach') $('app').classList.remove('players');
   if (S.tab !== 'review' || S.retry || S.variation) $('app').classList.remove('explaining');
-  if (S.tab === 'home') { $('app').classList.remove('noboard'); return renderHome(); }
+  if (S.tab === 'home') {
+    $('app').classList.remove('noboard');
+    renderHome();
+    if (S.restoreScroll) { $('scroll').scrollTop = S.restoreScroll; S.restoreScroll = 0; }
+    return;
+  }
   if (S.tab !== 'review') return act() ? (drawTrain(anim), trainPanel()) : null;
   header('Partigranskning', { right: [{ icon: 'flip', label: 'Vänd brädet', fn: () => { S.flipped = !S.flipped; placeSquares(); render(); } },
     { icon: 'search', label: 'Hämta parti', fn: openFetch }] });
@@ -571,7 +607,7 @@ function bestAlt(i) {
 
 function renderEmpty() {
   setCoach(bubbleHtml('Hej!', 'Hämta ett parti från chess.com så går vi igenom det tillsammans. Jag visar vad som hände och vad som hade varit bättre.'));
-  $('strip').innerHTML = '';
+  setStrip('',null);
   $('panel').innerHTML = '';
   setBar([{ label: 'Hämta parti', fn: openFetch, primary: true }]);
 }
@@ -629,6 +665,7 @@ function sectionsHtml(sections) {
 
 // Återanvänd samma drag och klassificeringar i datorvyn som på mobilen.
 function moveLedger(panel, boards, pick) {
+  if (!WIDE.matches) return;
   const moves = [...$('strip').querySelectorAll('.mv[data-ply]')];
   let rows = '';
   for (const move of moves) {
@@ -693,6 +730,7 @@ function renderReview() {
     ${graphSvg().replace('id="graph"', 'id="trendgraph"').replace('</svg>', '<line x1="'+(400*p/n())+'" x2="'+(400*p/n())+'" y1="0" y2="96" stroke="#1b9476" stroke-width="3"/></svg>')}
     <input id="scrub" style="--p:${100*p/n()}%" aria-label="Gå till drag" type="range" min="0" max="${n()}" value="${p}"></div></section>`;
   const el = $('panel');
+  if (!!el.querySelector('.explain') !== S.explainOpen) el.scrollTop = 0;
   $('app').classList.toggle('explaining', !!(info && S.explainOpen) && !WIDE.matches);
   el.innerHTML = panel;
   const line = $('a-line');
@@ -701,6 +739,7 @@ function renderReview() {
   bindSummary(el);
   if (!S.explainOpen) {
     $('details').onclick = openSummary;
+    $('scrub').oninput = e => e.target.style.setProperty('--p', 100 * e.target.value / n() + '%');
     $('scrub').onchange = e => { go(+e.target.value,false); $('scrub')?.focus({preventScroll:true}); };
     $('trendgraph').onclick = e => { const r=e.currentTarget.getBoundingClientRect(); go(Math.round(n()*(e.clientX-r.left)/r.width),false); };
     moveLedger(el,S.game.boards,k=>go(k,false));
@@ -708,7 +747,7 @@ function renderReview() {
 
   const canRetry = info && isMine(i) && BAD.includes(info.cls) && info.best;
   const items = [
-    { label: 'Förklara', icon: 'eye', on: S.explainOpen, disabled: !info, fn: () => {
+    { label: S.explainOpen ? 'Stäng' : 'Förklara', icon: 'eye', on: S.explainOpen, disabled: !info, fn: () => {
       stopReplay();
       S.explainOpen = !S.explainOpen; S.step = 'move'; S.star = false; render();
       if (S.explainOpen) $('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -801,9 +840,9 @@ function summaryHtml() {
   const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart'));
   const you = c => (S.me === c ? '<small>du</small>' : '');
   return `<button class="sumbar fit" id="sum-toggle" aria-label="Sammanfattning av partiet">`
-    + `<span class="acc w">${S.acc.true?.toFixed(1) ?? '–'}</span><span class="nm">${name(true)}${you(true)}</span>`
+    + `<span class="acc w">${S.acc.true?.toFixed(1).replace('.',',') ?? '–'}</span><span class="nm">${name(true)}${you(true)}</span>`
     + `<span class="more">${svgIcon('chart')}</span>`
-    + `<span class="nm r">${name(false)}${you(false)}</span><span class="acc b">${S.acc.false?.toFixed(1) ?? '–'}</span></button>`;
+    + `<span class="nm r">${name(false)}${you(false)}</span><span class="acc b">${S.acc.false?.toFixed(1).replace('.',',') ?? '–'}</span></button>`;
 }
 
 // Sammanfattningen i ett ark: räknare, graf, partirating och faser. Ändrar aldrig brädet eller var du är i partiet.
@@ -812,7 +851,7 @@ function openSummary() {
   const name = c => esc((c ? h.White : h.Black) || (c ? 'Vit' : 'Svart'));
   let t = `<div class="sumsheet">${graphSvg()}<p class="note" style="margin:0 0 10px">${esc(s.line.replace(' Tryck Starta granskning så går vi igenom partiet.', ''))}</p>`;
   t += `<div class="players"><span></span><span>${name(true)}</span><span></span><span>${name(false)}</span></div>`;
-  t += `<div class="srow"><div>Precision</div><div class="c">${S.acc.true?.toFixed(1) ?? '–'}</div><div></div><div class="c">${S.acc.false?.toFixed(1) ?? '–'}</div></div><div class="sline"></div>`;
+  t += `<div class="srow"><div>Precision</div><div class="c">${S.acc.true?.toFixed(1).replace('.',',') ?? '–'}</div><div></div><div class="c">${S.acc.false?.toFixed(1).replace('.',',') ?? '–'}</div></div><div class="sline"></div>`;
   for (const cls of ORDER) {
     t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
       + `<div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.false[cls] || 0}</div></div>`;
@@ -968,6 +1007,7 @@ function squareAt(e) {
   return FLIP ? (y * 8 + 7 - x) : ((7 - y) * 8 + x);
 }
 boardEl.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0) return;
   if (S.replay) { stopReplay(); touch = null; return; } // ett tryck på brädet avbryter uppspelningen
   touch = { x: e.clientX, y: e.clientY, sq: squareAt(e), drag: null };
   const r = S.retry;
@@ -986,7 +1026,7 @@ boardEl.addEventListener('pointerdown', e => {
   boardEl.setPointerCapture(e.pointerId);
 });
 boardEl.addEventListener('pointermove', e => {
-  if (!touch || !touch.drag) return;
+  if (!e.isPrimary || !touch || !touch.drag) return;
   const dx = e.clientX - touch.x, dy = e.clientY - touch.y;
   if (Math.hypot(dx, dy) < 6 && !touch.moved) return;
   touch.moved = true;
@@ -994,6 +1034,7 @@ boardEl.addEventListener('pointermove', e => {
   touch.drag.style.transform = `${touch.base} translate(${dx}px, ${dy}px) scale(1.15)`;
 });
 boardEl.addEventListener('pointerup', e => {
+  if (!e.isPrimary) return;
   const t = touch; touch = null;
   if (!t) return;
   const sq = squareAt(e), r = S.retry;
@@ -1018,12 +1059,13 @@ boardEl.addEventListener('pointerup', e => {
     return render();
   }
   const dx = e.clientX - t.x;
-  if (Math.abs(dx) > 40 && S.game) {
+  if (!r && Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(e.clientY-t.y) && S.game) {
     if (S.variation) varStep(dx < 0 ? 1 : -1); else go(S.ply + (dx < 0 ? 1 : -1));
   }
 });
 // Avbrutet tryck (t.ex. när iOS tar över gesten): pjäsen går tillbaka till sin ruta.
-boardEl.addEventListener('pointercancel', () => {
+boardEl.addEventListener('pointercancel', e => {
+  if (!e.isPrimary) return;
   const t = touch; touch = null;
   if (!t || !t.drag) return;
   if (S.tab !== 'review') { if (act()) drawTrain(); } else render();
@@ -1060,22 +1102,29 @@ function toast(msg) {
   setTimeout(() => t.remove(), 2600);
 }
 
-let onSheetClose = null;
+let onSheetClose = null, returnFocus = null;
 function sheet(title, html) {
+  if ($('sheet').hidden) returnFocus = document.activeElement;
   onSheetClose = null;
+  $('app').inert = true;
   $('sheet-title').textContent = title;
   $('sheet-body').innerHTML = html;
   $('sheet').hidden = false;
+  $('sheet-body').scrollTop = 0;
+  $('sheet-close').focus({preventScroll:true});
 }
 // iOS kan skicka trycket vidare till det som ligger under arket när det stängs, så klick strax efteråt ignoreras.
 let sheetClosed = 0;
 const closeSheet = () => {
-  $('sheet').hidden = true; sheetClosed = Date.now();
+  $('sheet').hidden = true;
+  $('app').inert = false;
+  if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true});
+  sheetClosed = Date.now();
   const f = onSheetClose; onSheetClose = null;
   if (f) f();
 };
 document.addEventListener('click', e => {
-  if (Date.now() - sheetClosed < 400 && !e.target.closest('#sheet')) { e.stopPropagation(); e.preventDefault(); }
+  if (e.pointerType === 'touch' && Date.now() - sheetClosed < 180 && !e.target.closest('#sheet,#busy')) { e.stopPropagation(); e.preventDefault(); }
 }, true);
 $('sheet-close').onclick = closeSheet;
 $('sheet-close').innerHTML = svgIcon('close');
@@ -1083,15 +1132,20 @@ $('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
 const parseNames = t => [...new Set(t.replace(/[;\s]+/g, ',').split(',').map(x => x.trim()).filter(Boolean))];
 
+async function timedFetch(url) {
+  return fetch(url, typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? {signal:AbortSignal.timeout(18000)} : {});
+}
 async function recentGames(name, limit) {
   const user = name.toLowerCase();
-  const r = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`);
+  const r = await timedFetch(`https://api.chess.com/pub/player/${encodeURIComponent(user)}/games/archives`);
   if (r.status === 404) throw new Error(`Hittade ingen spelare som heter "${name}" på chess.com.`);
   if (!r.ok) throw new Error(`chess.com svarade med fel ${r.status}. Försök igen om en stund.`);
   const archives = (await r.json()).archives || [];
   const games = [];
   for (const url of archives.reverse()) {
-    const data = await (await fetch(url)).json();
+    const archive = await timedFetch(url);
+    if (!archive.ok) throw new Error('Kunde inte hämta partiarkivet. Försök igen.');
+    const data = await archive.json();
     for (const g of (data.games || []).reverse()) {
       if (!g.pgn || (g.rules || 'chess') !== 'chess') continue;
       const meWhite = g.white.username.toLowerCase() === user;
@@ -1113,14 +1167,19 @@ function setAccounts(known, active) {
 }
 
 function openAccounts() {
+  const returnToImport = $('f-list') && !$('sheet').hidden ? $('f-pgn').value : null;
   const draw = () => {
     const known = knownAccounts(), on = new Set(activeAccounts().map(x => x.toLowerCase()));
-    const rows = known.map((n, k) => `<div class="arow"><label><input type="checkbox" data-k="${k}"${on.has(n.toLowerCase()) ? ' checked' : ''}><span class="sw"></span><b>${esc(n)}</b></label>`
+    const rows = known.map((n, k) => `<div class="arow"><label><input type="checkbox" data-k="${k}"${on.has(n.toLowerCase()) ? ' checked' : ''}><span class="sw2"></span><b>${esc(n)}</b></label>`
       + `<button class="ax" data-del="${k}" aria-label="Ta bort">✕</button></div>`).join('');
     sheet('Mina konton', `
       <p class="hint">Slå på de konton som är dina. Statistik, Mina misstag, Vanliga fel och lektionsförslagen bygger bara på partier från dem. Andra konton, t.ex. en kompis, kan du fortfarande hämta och granska.</p>
       <div class="accts">${rows || '<p class="hint" style="padding:12px 14px;margin:0">Inga konton än.</p>'}</div>
-      <div class="row"><input class="field" id="a-new" placeholder="Lägg till konto" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn go" id="a-add">Lägg till</button></div>`);
+      <div class="row"><input class="field" id="a-new" aria-label="Nytt Chess.com-konto" placeholder="Lägg till konto" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn go" id="a-add">Lägg till</button></div>`);
+    if (returnToImport !== null) onSheetClose = () => {
+      openFetch(true); $('f-pgn').value = returnToImport;
+      if (!returnToImport) $('f-names').focus();
+    };
     const body = $('sheet-body');
     body.querySelectorAll('[data-k]').forEach(c => {
       c.onchange = () => {
@@ -1131,6 +1190,7 @@ function openAccounts() {
     body.querySelectorAll('[data-del]').forEach(b => {
       b.onclick = () => {
         const gone = known[+b.dataset.del].toLowerCase();
+        store.set('lookup', parseNames(store.get('lookup','') || '').filter(n=>n.toLowerCase() !== gone).join(', '));
         setAccounts(known.filter(x => x.toLowerCase() !== gone), activeAccounts().filter(x => x.toLowerCase() !== gone));
         accountsChanged(); draw();
       };
@@ -1149,7 +1209,8 @@ function openAccounts() {
 
 // Startsidan och träningen visar något annat när kontona ändras, så de ritas om.
 function accountsChanged() {
-  if (S.tab === 'home') renderHome();
+  if (S.game) S.me = meOf(S.game.headers);
+  if (S.tab === 'home') renderHome(false);
   else if (S.tab === 'train' && trainer && trainer.mode) trainer.setMode(trainer.mode);
 }
 
@@ -1160,39 +1221,51 @@ function gameRow(g, k, lower, check = '', note = '') {
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const nm = p => (lower.includes(p.username.toLowerCase()) ? `<b>${esc(p.username)}</b>` : esc(p.username)) + ` (${p.rating})`;
   const tc = { bullet: 'Bullet', blitz: 'Blixt', rapid: 'Snabb', daily: 'Daglig' }[g.tc] || g.tc;
-  return `<div class="game" data-k="${k}">${check}<span class="res" style="background:${bg}">${ch}</span>
-    <div class="who2"><div>♔︎ ${nm(g.white)}</div><div>♚︎ ${nm(g.black)}</div></div><div class="meta">${note}${tc}<br>${date}</div></div>`;
+  return `<button type="button" class="game" data-k="${k}">${check}<span class="res" style="background:${bg}">${ch}</span>
+    <div class="who2"><div>♔︎ ${nm(g.white)}</div><div>♚︎ ${nm(g.black)}</div></div><div class="meta">${note}${esc(tc || '')}<br>${date}</div></button>`;
 }
 
-function openFetch() {
+function openFetch(pasteOnly = false) {
   const names = store.get('lookup', null) || activeAccounts().join(', ');
   const chips = knownAccounts().map(n => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('');
   sheet('Hämta parti', `
     <div class="importArt"><h3>${svgIcon('review')}Partigranskning</h3><b>Välj ett parti</b></div>
     <h3 class="sourceLabel">Chess.com</h3><p class="hint">Ange ett eller flera användarnamn, separerade med komma.</p>
-    <div class="row"><input class="field" id="f-names" value="${esc(names)}" placeholder="användarnamn på chess.com" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="row"><input class="field" aria-label="Användarnamn på Chess.com" id="f-names" value="${esc(names)}" placeholder="användarnamn på chess.com" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="btn go" id="f-go">Hämta</button></div>
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <button class="link" id="f-accts">Vilka konton är dina? Träningen anpassas efter dem ›</button>
-    <div id="f-err" class="err"></div><div class="games" id="f-list"></div>
-    <p class="hint" style="margin-top:18px">Klistra in PGN eller bara dragen</p>
-    <textarea class="field" id="f-pgn" placeholder="1. e4 e5 2. Nf3 …"></textarea>
-    <div class="row"><button class="btn wide" id="f-paste">Analysera parti</button></div>`);
+    <div id="f-err" role="alert" class="err"></div><div class="games" id="f-list"></div>
+    <div class="pgnLine"><label for="f-pgn">PGN eller drag</label><button class="link" id="file-open">${svgIcon('book')}Öppna fil</button></div>
+    <input type="file" id="pgn-file" accept=".pgn,.txt,text/plain,application/x-chess-pgn" hidden>
+    <textarea class="field" aria-label="PGN eller drag" spellcheck="false" id="f-pgn" placeholder="1. e4 e5 2. Nf3 …"></textarea>
+    <div id="pgn-error" class="err" role="alert"></div><div class="row"><button class="btn wide" id="f-paste">Analysera parti</button></div>`);
   const list = $('f-list'), err = $('f-err');
+  let serial = 0;
+  const field = $('f-names');
+  const current = id => id === serial && list.isConnected && !$('sheet').hidden;
+  field.oninput = () => { serial++; err.textContent = ''; list.replaceChildren(); };
   const load = async () => {
-    const ns = parseNames($('f-names').value);
+    const id = ++serial;
+    const ns = parseNames(field.value);
     if (!ns.length) { err.textContent = 'Skriv ett användarnamn på chess.com.'; return; }
-    store.set('lookup', ns.join(', '));
-    // Nya namn blir kända konton. Det allra första räknas som ditt; övriga väljer du under Mina konton.
-    const first = !knownAccounts().length;
-    setAccounts(knownAccounts().concat(ns), first ? ns.slice(0, 1) : activeAccounts());
-    err.textContent = ''; list.innerHTML = '<p class="hint">Hämtar partier…</p>';
-    const all = [], errors = [];
-    for (const nm of ns) { try { all.push(...await recentGames(nm, 25)); } catch (e) { errors.push(e.message.includes('fetch') ? 'Kunde inte nå chess.com. Kolla internetanslutningen.' : e.message); } }
+    err.textContent = ''; list.innerHTML = '<p class="hint" role="status">Hämtar partier…</p>';
+    const all = [], errors = [], valid = [];
+    for (const nm of ns) {
+      try { all.push(...await recentGames(nm, 25)); valid.push(nm); }
+      catch (e) { errors.push(e instanceof TypeError || e.name === 'TimeoutError' ? 'Kunde inte nå Chess.com. Kontrollera anslutningen och försök igen.' : e.message); }
+      if (!current(id)) return;
+    }
+    if (valid.length) {
+      const known = knownAccounts();
+      store.set('lookup', valid.join(', '));
+      setAccounts(known.concat(valid), known.length ? activeAccounts() : valid.slice(0, 1));
+      if (S.tab === 'home') renderHome(false);
+    }
     const seen = new Set();
     const games = all.sort((a, b) => b.end - a.end).filter(g => !seen.has(g.url) && seen.add(g.url)).slice(0, 40);
     err.textContent = errors.join(' ');
-    if (!games.length) { list.innerHTML = '<p class="hint">Inga partier hittades.</p>'; return; }
+    if (!games.length) { list.innerHTML = errors.length ? '' : '<p class="hint">Inga partier hittades.</p>'; return; }
     const lower = ns.map(x => x.toLowerCase());
     list.innerHTML = games.map((g, k) => gameRow(g, k, lower)).join('');
     list.querySelectorAll('.game').forEach(el => { el.onclick = () => { closeSheet(); analyse(games[+el.dataset.k].pgn); }; });
@@ -1202,10 +1275,29 @@ function openFetch() {
   $('sheet-body').querySelectorAll('.chip').forEach(c => { c.onclick = () => { $('f-names').value = c.dataset.n; load(); }; });
   $('f-names').onkeydown = e => { if (e.key === 'Enter') load(); };
   $('f-paste').onclick = () => {
-    try { loadGame($('f-pgn').value); } catch (e) { err.textContent = e.message; return; }
-    closeSheet(); analyse($('f-pgn').value);
+    const pgn = $('f-pgn').value;
+    try { loadGame(pgn); } catch (e) { $('pgn-error').textContent = e.message; $('f-pgn').focus(); return; }
+    closeSheet(); analyse(pgn, false, { restoreDraft: true });
   };
-  if (names) load();
+  const picker = $('pgn-file'), area = $('f-pgn'), warning = $('pgn-error');
+  $('file-open').onclick = () => picker.click();
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    picker.value = '';
+    if (file.size > 2000000) { warning.textContent = 'Välj ett enskilt parti i en fil under 2 MB.'; return; }
+    try {
+      const text = (await file.text()).trim();
+      if ((text.match(/^\s*\[Event\s+"/gm) || []).length > 1) throw Error();
+      loadGame(text);
+      if (!area.isConnected || $('sheet').hidden) return;
+      area.value = text; warning.textContent = '';
+      $('f-paste').focus();
+    } catch { warning.textContent = 'Kunde inte läsa filen. Välj en PGN-fil med ett enda parti.'; }
+  };
+  $('f-pgn').oninput = () => { $('pgn-error').textContent = ''; };
+  if (pasteOnly === true) $('f-pgn').focus();
+  else if (names) load();
 }
 
 const bookReady = loadBook();
@@ -1236,7 +1328,7 @@ async function analyseQuiet(pgn, progress) {
   return { game, plies, acc, sum, me };
 }
 
-async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null } = {}) {
+async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null, restoreDraft = false } = {}) {
   stopPlay();
   let game;
   try { game = loadGame(pgn); } catch (e) { toast(e.message); return; }
@@ -1244,25 +1336,44 @@ async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null } = {}) 
   const key = 'pos:2:' + hash(gameKey(game.boards, game.moves));
   let pos = store.get(key, null);
   if (!pos || pos.length !== game.boards.length) {
+    const cancel = new AbortController();
+    const stop = $('busy-stop');
+    stop.hidden = false;
+    stop.disabled = false;
+    stop.onclick = () => { cancel.abort(); stop.disabled = true; $('busy-text').textContent = 'Avbryter…'; };
+    $('app').inert = true;
     $('busy').hidden = false;
+    stop.focus({preventScroll:true});
+    $('busy-title').textContent = 'Granskar partiet';
     $('busy-text').textContent = 'Startar Stockfish…';
     $('busy-pct').textContent = '0 %';
     $('busy-bar').style.width = '0%';
     const t0 = Date.now();
     try {
       pos = await getEngine().analysePositions(game.boards, (k, total, check) => {
+        if (cancel.signal.aborted) return;
         const left = k >= 3 && k < total ? (Date.now() - t0) / k * (total - k) / 1000 : null;
         const when = left === null ? '' : left < 60 ? ` · ungefär ${Math.round(left)} s kvar` : ` · ungefär ${Math.round(left / 60)} min kvar`;
         $('busy-text').textContent = check ? `Dubbelkollar tveksamma drag (${k} av ${total})` : `Granskar partiet: drag ${Math.min(k, total - 1)} av ${total - 1}${when}`;
-        $('busy-pct').textContent = Math.round(k / total * 100) + ' %';
-        $('busy-bar').style.width = (k / total * 100) + '%';
-      }, MS_PER_POS);
+        const pct = Math.floor(check ? 85 + 14 * (k-1)/total : 85 * k/total);
+        $('busy-pct').textContent = pct + ' %';
+        $('busy-bar').style.width = pct + '%';
+      }, MS_PER_POS, cancel.signal);
     } catch (e) {
-      $('busy').hidden = true;
-      toast('Analysen misslyckades: ' + e.message);
+      if (restoreDraft) {
+        openFetch(true);
+        $('f-pgn').value = pgn;
+        $('pgn-error').textContent = e.name === 'AbortError' ? 'Granskningen avbröts. Dina drag finns kvar.' : 'Analysen misslyckades: ' + e.message;
+        return;
+      }
+      toast(e.name === 'AbortError' ? 'Granskningen avbröts' : 'Analysen misslyckades: ' + e.message);
       return;
+    } finally {
+      $('busy').hidden = true;
+      $('app').inert = !$('sheet').hidden;
+      stop.hidden = true;
+      stop.onclick = null;
     }
-    $('busy').hidden = true;
     store.set(key, pos);
   }
   const { plies, acc } = classifyAll(game.boards, game.moves, game.headers, pos);
@@ -1274,7 +1385,10 @@ async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null } = {}) 
   store.set('last', pgn);
   if (me !== null) { recordGame(game, plies, acc, me, S.sum); collectMistakes(game, plies, me); }
   placeSquares();
-  if (!quiet) { leaveTab(); setTabbar(null); S.tab = 'review'; }
+  if (!quiet) {
+    if (S.tab === 'home') { S.originHub = S.hub || 'start'; S.originTop = $('scroll').scrollTop; }
+    leaveTab(); setTabbar(null); S.tab = 'review';
+  }
   render();
   if (!quiet) $('scroll').scrollTop = 0;
 }
@@ -1311,7 +1425,8 @@ async function openShared() {
     const names = [...new Set([user, ...activeAccounts(), ...knownAccounts()].filter(Boolean))];
     if (!names.length) { toast('Lägg till ditt chess.com-konto först, så hittar jag partiet.'); openAccounts(); return false; }
     $('busy').hidden = false;
-    $('busy-text').textContent = 'Hämtar partiet från chess.com…';
+    $('busy-title').textContent = 'Hämtar parti';
+    $('busy-text').textContent = 'Hämtar partiet från Chess.com…';
     $('busy-pct').textContent = '';
     $('busy-bar').style.width = '0%';
     try { pgn = await findGame(names, id); } catch { pgn = null; }
@@ -1346,6 +1461,7 @@ function trainPanel(keepScroll) {
   header(title, { right: [{ icon: 'gear', label: 'Inställningar', fn: openSettings }] });
   const strip = a.stripHtml ? a.stripHtml() : '';
   const players = a.playersHtml ? a.playersHtml() : null;
+  if (!players && !a.boardShown()) $('stage').style.width = '';
   $('app').classList.toggle('players', !!players);
   if (players) {
     if ($('pbar-top').dataset.h !== players.top) { $('pbar-top').dataset.h = players.top; $('pbar-top').innerHTML = players.top; }
@@ -1369,6 +1485,14 @@ function trainPanel(keepScroll) {
   if (custom !== null) $('bar').innerHTML = custom;
   else setBar(a.actions.map(([label, fn, style]) => (fn ? { label, fn, primary: style === 'primary', danger: style === 'danger' } : { ask: label })));
   a.bind($('app'));
+  if (!players && S.tab === 'coach') {
+    panel.querySelectorAll('.setrow').forEach(row => {
+      const el = row.querySelector('input, select');
+      if (el) el.setAttribute('aria-label', row.querySelector('b').textContent);
+    });
+  }
+  if (!keepScroll && panel.dataset.mode !== title) { panel.scrollTop = 0; sc.scrollTop = 0; }
+  panel.dataset.mode = title;
   if (keepScroll) sc.scrollTop = top;
 }
 
@@ -1511,10 +1635,18 @@ function chooseGames() {
     const load = async () => {
       const first = !games.length;
       limit += 30;
-      if (!first) $('g-more').textContent = 'Hämtar…';
+      const more = $('g-more'), error = $('g-err');
+      error.textContent = '';
+      if (more) { more.disabled = true; more.textContent = 'Hämtar…'; }
       let fresh;
-      try { fresh = await myRecentGames(limit); } catch (e) { $('g-err').textContent = e.message; if (first) list.innerHTML = ''; return; }
+      try { fresh = await myRecentGames(limit); } catch (e) {
+        error.textContent = e.message;
+        if (first) list.innerHTML = '';
+        if (more) { more.disabled = false; more.textContent = 'Försök igen'; }
+        return;
+      }
       await bookReady;
+      if (!list.isConnected || $('sheet').hidden) return;
       reviewed = reviewedKeys();
       // Samma parti ska behålla sin bock när listan blir längre.
       const was = new Set([...picked].map(k => games[k].url));
@@ -1560,7 +1692,7 @@ async function analyseGames(games, progress) {
 }
 
 function loadData() {
-  dataLoading ||= Promise.all(['data/training.json', 'data/puzzles.json', 'data/themes.json'].map(u => fetch(u).then(r => r.json())))
+  dataLoading ||= Promise.all(['data/training.json', 'data/puzzles.json', 'data/themes.json'].map(u => timedFetch(u).then(r => { if (!r.ok) throw Error('Kunde inte läsa data'); return r.json(); })))
     .then(async ([training, puzzles, themes]) => {
       await bookReady;
       const base = {
@@ -1576,8 +1708,7 @@ function loadData() {
       };
       trainer = new Trainer(base, { training, puzzles, themes });
       coach = new Coach(base, { training, puzzles, themes });
-      if (location.search.includes('test')) window.schack = { trainer, coach, S };
-    });
+    }).catch(err => { dataLoading = null; throw err; });
   return dataLoading;
 }
 
@@ -1587,11 +1718,23 @@ function leaveTab() {
   if (S.tab === 'coach' && coach) coach.pause();
   showNotice(null);
   if (act()) act().token++;
-  if (trainer) trainer.stopClock();
+  if (trainer) {
+    trainer.stopClock();
+    clearTimeout(trainer.autoTimer);
+    trainer.autoTimer = null;
+  }
+  touch = null;
+  showConfirm(0);
+  boardEl.classList.remove('viewing');
+  boardEl.querySelector('.viewtag')?.remove();
   overlay(null);
 }
 
 async function openTab(tab, mode = null) {
+  if (S.tab === 'home' && tab !== 'home') {
+    S.originHub = S.hub || 'start';
+    S.originTop = $('scroll').scrollTop;
+  }
   leaveTab();
   S.tab = tab;
   if (tab !== 'home') setTabbar(null);
@@ -1604,7 +1747,13 @@ async function openTab(tab, mode = null) {
     setCoach(bubbleHtml(null, 'Laddar…'));
     $('panel').innerHTML = '';
     $('bar').innerHTML = '';
-    await loadData();
+    try { await loadData(); }
+    catch {
+      if (S.tab !== tab) return;
+      setCoach(bubbleHtml('Kunde inte ladda övningarna', 'Kontrollera anslutningen och försök igen.'));
+      setBar([{label:'Försök igen',primary:true,fn:()=>openTab(tab,mode)}]);
+      return;
+    }
     if (S.tab !== tab) return;
   }
   if (tab === 'train') return trainer.setMode(mode || trainer.mode || 'plan');
@@ -1621,7 +1770,8 @@ function goBack() {
     if (S.retry) { S.retry = null; return render(); }
     if (S.variation) { S.variation = null; return render(); }
   }
-  S.hub = S.tab === 'train' ? 'train' : 'start';
+  S.hub = S.originHub || 'start';
+  S.restoreScroll = S.originTop || 0;
   openTab('home');
 }
 
@@ -1641,15 +1791,28 @@ $('stripwrap').addEventListener('click', e => {
 });
 document.querySelectorAll('.sarrow').forEach(b => { b.innerHTML = svgIcon(b.dataset.nav); });
 document.addEventListener('keydown', e => {
-  if (e.target.matches('input, textarea, select')) return;
+  if (!$('busy').hidden) { if (e.key === 'Escape') $('busy-stop').click(); return; }
+  if (!$('sheet').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); closeSheet(); }
+    return;
+  }
+  if (e.target.matches('input, textarea, select') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === 'Escape' && S.tab !== 'home') {
+    if (S.replay) stopReplay();
+    else if (S.tab === 'review' && S.explainOpen && !S.variation && !S.retry) { S.explainOpen = false; render(); }
+    else goBack();
+    return;
+  }
   if (S.tab === 'coach' && coach && coach.cg) {
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (d) { e.preventDefault(); coach.step(d); }
     return;
   }
   if (S.tab !== 'review' || !S.game || S.retry) return;
+  if (!S.variation && (e.key === 'Home' || e.key === 'End')) { e.preventDefault(); go(e.key === 'Home' ? 0 : n(),false); return; }
   const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
   if (!d) return;
+  e.preventDefault();
   if (S.variation) varStep(d); else go(S.ply + d);
 });
 
@@ -1705,9 +1868,11 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
     } catch { lastCheck = 0; } finally { checking = false; }
   }
   document.addEventListener('visibilitychange', checkRelease);
-  window.addEventListener('online', checkRelease);
+  window.addEventListener('online', () => { lastCheck = 0; checkRelease(); });
   window.addEventListener('pageshow', checkRelease);
   setInterval(checkRelease, 5*60*1000);
-  setInterval(refreshAtHome, 2000);
+  const changes = new MutationObserver(() => { if (pending) refreshAtHome(); });
+  changes.observe($('app'), {attributes:true,attributeFilter:['class','inert','data-area']});
+  changes.observe($('busy'), {attributes:true,attributeFilter:['hidden']});
   checkRelease();
 }
