@@ -31,7 +31,7 @@ const evalText = cp => fmtEval(cp).replace('.', ',').replace('-', '−');
 
 const S = {
   tab: 'home', game: null, plies: null, acc: null, sum: null, me: null, ply: 0, flipped: false, view: 'empty',
-  explainOpen: false, step: 'move', star: false, notice: null, replay: null, sumOpen: false, variation: null, retry: null, cache: {},
+  explainOpen: false, reading: false, step: 'move', star: false, notice: null, replay: null, sumOpen: false, variation: null, retry: null, cache: {},
 };
 let engine = null;
 function getEngine() {
@@ -263,11 +263,10 @@ function fitBoard() {
     return el.offsetHeight + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom);
   };
   // Rader i panelen med klassen fit (t.ex. öppningsnamnet under ett coachparti) ska också synas utan scroll.
-  // Medan förklaringen är öppen döljs coachbubblan för att ge förklaringen plats, men brädet behåller sin storlek.
+  // Ge förklaringen minst en läsbar del av skärmen även när brädet annars fyller höjden.
   const cb = outer($('coachbox'));
-  if (cb) S.coachH = cb;
   const stageOnly = ['evalh', 'pbar-top', 'pbar-bot', 'captured', 'stripwrap'].reduce((sum, id) => sum + outer($(id)), 0)
-    + (app.classList.contains('explaining') ? S.coachH || 0 : cb) + (app.classList.contains('nostrip') ? 8 : 0);
+    + cb + (app.classList.contains('nostrip') ? 8 : 0);
   let size;
   if (WIDE.matches) {
     // Brett fönster: brädet till vänster och panelen till höger, som en enhet mitt i fönstret.
@@ -275,6 +274,9 @@ function fitBoard() {
     const css = getComputedStyle(app);
     const room = app.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - (matchMedia('(max-height:540px)').matches ? 332 : 428);
     size = Math.floor(Math.min(room, Math.max(134, app.clientHeight - head - stageOnly - 16 - parseFloat(getComputedStyle(app).paddingTop))));
+  } else if (app.classList.contains('explaining')) {
+    const textHeight = Math.max(184, Math.round(sc.clientHeight * .45));
+    size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(134, sc.clientHeight - stageOnly - textHeight)));
   } else {
     const others = stageOnly + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0);
     size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(220, sc.clientHeight - others - 4)));
@@ -551,7 +553,10 @@ function render(anim) {
   $('app').classList.toggle('v-home', S.tab === 'home');
   $('app').classList.toggle('v-review', S.tab === 'review');
   if (S.tab !== 'coach') $('app').classList.remove('players');
-  if (S.tab !== 'review' || S.retry || S.variation) $('app').classList.remove('explaining');
+  const explaining = S.tab === 'review' && S.explainOpen && !S.retry && !S.variation && !WIDE.matches;
+  if (!S.explainOpen || S.tab !== 'review') S.reading = false;
+  $('app').classList.toggle('explaining', explaining);
+  $('app').classList.toggle('reading', explaining && S.reading);
   if (S.tab === 'home') {
     $('app').classList.remove('noboard');
     renderHome();
@@ -593,7 +598,7 @@ function render(anim) {
     draw(S.game.boards[i], { sound: false });
     requestAnimationFrame(() => draw(board, { last, badge, tints, arrows, anim: best, mine: isMine(i) }));
   } else draw(board, { last, lastCls, badge, arrows, tints, anim, mine: i < 0 || isMine(i) });
-  setEval(S.plies ? (p > 0 ? (S.star && best ? info.cp_before : S.plies[i].cp_after) : S.plies[0]?.cp_before) : null);
+  setEval(S.plies ? (p > 0 ? ((S.star || (S.explainOpen && S.step === 'best')) && best ? info.cp_before : S.plies[i].cp_after) : S.plies[0]?.cp_before) : null);
   renderReview();
 }
 
@@ -713,13 +718,14 @@ function renderReview() {
   if (info && S.explainOpen) {
     const d = explained(i);
     const mover = isMine(i) ? 'Ditt drag' : 'Draget';
-    const groups = { move: d.sections.filter(s => !s[2] || s[2] === 'warn'), reply: d.sections.filter(s => s[2] === 'threat'), best: d.sections.filter(s => s[2] === 'best') };
+    const groups = { move: d.sections.filter(s => !s[2] || s[2] === 'warn'), reply: d.sections.filter(s => s[2] === 'threat'), best: best ? d.sections.filter(s => s[2] === 'best') : [] };
     if (!groups[S.step].length) S.step = 'move';
-    panel += `<div class="pad"><div class="explain"><p>${esc(d.coach)}</p><div class="steps">`
-      + `<button data-step="move" class="${S.step === 'move' ? 'on' : ''}">1 · ${mover}</button>`
-      + (groups.reply.length ? `<button data-step="reply" class="${S.step === 'reply' ? 'on' : ''}">2 · Svaret</button>` : '')
-      + (groups.best.length ? `<button data-step="best" class="${S.step === 'best' ? 'on' : ''}">3 · Bättre drag</button>` : '')
-      + '</div>' + sectionsHtml(groups[S.step]);
+    const steps = [['move',mover],['reply','Svaret'],['best','Bättre drag']].filter(([key]) => groups[key].length);
+    const tabs = steps.map(([key,label]) => `<button data-step="${key}" aria-pressed="${S.step === key}" class="${S.step === key ? 'on' : ''}">${label}</button>`).join('');
+    panel += `<div class="pad"><div class="explain">
+      ${steps.length > 1 ? `<div class="steps" role="group" aria-label="Visa förklaring">${tabs}</div>` : ''}
+      ${S.step === 'move' ? `<p class="lead">${esc(d.coach)}</p>` : ''}
+      ${sectionsHtml(groups[S.step])}`;
     if (S.step === 'reply' && d.reply_pv.length > 1) panel += `<div class="actions"><button class="btn" id="a-line" data-line="reply">${svgIcon('play')}Spela upp svaret</button></div>`;
     if (S.step === 'best' && d.best_pv.length > 1) panel += `<div class="actions"><button class="btn go" id="a-line" data-line="best">${svgIcon('play')}Spela upp det bättre draget</button></div>`;
     panel += '</div></div>';
@@ -731,11 +737,17 @@ function renderReview() {
     <input id="scrub" style="--p:${100*p/n()}%" aria-label="Gå till drag" type="range" min="0" max="${n()}" value="${p}"></div></section>`;
   const el = $('panel');
   if (!!el.querySelector('.explain') !== S.explainOpen) el.scrollTop = 0;
-  $('app').classList.toggle('explaining', !!(info && S.explainOpen) && !WIDE.matches);
+
   el.innerHTML = panel;
   const line = $('a-line');
   if (line) line.onclick = () => playLine(line.dataset.line);
-  el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => { S.step = b.dataset.step; S.star = false; render(); }; });
+  el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => {
+    S.step = b.dataset.step;
+    S.star = false;
+    render();
+    el.scrollTop = 0;
+    el.querySelector('[data-step].on')?.focus({preventScroll:true});
+  }; });
   bindSummary(el);
   if (!S.explainOpen) {
     $('details').onclick = openSummary;
@@ -747,15 +759,24 @@ function renderReview() {
 
   const canRetry = info && isMine(i) && BAD.includes(info.cls) && info.best;
   const items = [
-    { label: S.explainOpen ? 'Stäng' : 'Förklara', icon: 'eye', on: S.explainOpen, disabled: !info, fn: () => {
+    { label: S.explainOpen ? 'Stäng' : 'Förklara', icon: S.explainOpen ? 'close' : 'eye', on: S.explainOpen, disabled: !info, fn: () => {
       stopReplay();
       S.explainOpen = !S.explainOpen; S.step = 'move'; S.star = false; render();
-      if (S.explainOpen) $('panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.scrollTop = 0;
+      $('bar').querySelector('button')?.focus({preventScroll:true});
     } },
   ];
   if (canRetry) items.push({ label: 'Gör om', icon: 'retry', fn: () => { stopReplay(); startRetry(); } });
   items.push({ label: S.replay ? 'Hoppa dit' : 'Nästa fel', icon: S.replay ? 'skip' : 'bolt', cls: S.replay ? 'replaying' : '', fn: nextMistake });
-  if (best && !S.replay) items.push({ label: 'Bästa', star: true, on: S.star, fn: toggleStar });
+  if (S.explainOpen && !WIDE.matches) {
+    items.splice(1, 0, { label: S.reading ? 'Visa bräde' : 'Läsläge', icon: S.reading ? 'eye' : 'book', on: S.reading, fn: () => {
+      S.reading = !S.reading;
+      const top = el.scrollTop;
+      render();
+      el.scrollTop = top;
+      $('bar').querySelector('[data-b="1"]')?.focus({preventScroll:true});
+    } });
+  } else if (best && !S.replay) items.push({ label: 'Bästa', star: true, on: S.star, fn: toggleStar });
   items.push(p >= n() ? { label: 'Från början', primary: true, fn: () => go(0, false) } : { label: 'Nästa', primary: true, fn: () => go(S.ply + 1) });
   setBar(items);
   fitBoard(); // sammanfattningsraden (.fit) ska alltid synas hel: brädet anpassas efter den
@@ -1381,7 +1402,7 @@ async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null, restore
   const me = meOf(game.headers) ?? meHint;
   overlay(null);
   Object.assign(S, { game, plies, acc, me, sum: summarize(game, plies, acc, me), ply: Math.max(0, Math.min(game.moves.length, ply)), flipped: me === false,
-    explainOpen: false, step: 'move', star: false, notice: null, replay: null, variation: null, retry: null, cache: {} });
+    explainOpen: false, reading: false, step: 'move', star: false, notice: null, replay: null, variation: null, retry: null, cache: {} });
   store.set('last', pgn);
   if (me !== null) { recordGame(game, plies, acc, me, S.sum); collectMistakes(game, plies, me); }
   placeSquares();
@@ -1769,6 +1790,7 @@ function goBack() {
   if (S.tab === 'review') {
     if (S.retry) { S.retry = null; return render(); }
     if (S.variation) { S.variation = null; return render(); }
+    if (S.explainOpen) { S.explainOpen = false; S.step = 'move'; return render(); }
   }
   S.hub = S.originHub || 'start';
   S.restoreScroll = S.originTop || 0;
@@ -1799,7 +1821,6 @@ document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select') || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === 'Escape' && S.tab !== 'home') {
     if (S.replay) stopReplay();
-    else if (S.tab === 'review' && S.explainOpen && !S.variation && !S.retry) { S.explainOpen = false; render(); }
     else goBack();
     return;
   }

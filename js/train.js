@@ -216,10 +216,17 @@ export class Trainer {
   }
   failedIds() { return (this.state.failed_puzzles || []).filter(i => this.puzzleById(i)); }
   dailyPuzzle() {
-    const rng = seeded(today());
+    const day = today();
+    const saved = this.state.daily_puzzle;
+    const existing = saved?.day === day && this.puzzleById(saved.id);
+    if (existing) return existing;
+    const rng = seeded(day);
     const target = this.state.puzzle_rating + 100;
     const pool = this.puzzles.slice().sort((a, b) => Math.abs(a[3] - target) - Math.abs(b[3] - target) || (a[0] < b[0] ? -1 : 1)).slice(0, 60);
-    return pool[Math.floor(rng() * pool.length)];
+    const puzzle = pool[Math.floor(rng() * pool.length)];
+    this.state.daily_puzzle = { day, id: puzzle[0] };
+    this.save();
+    return puzzle;
   }
   openTactics(source) { this.tacticSource = source; this.setMode('tactics'); }
   pickPuzzle(source, spread) {
@@ -241,18 +248,25 @@ export class Trainer {
     }
     return this._index.get(id);
   }
-  pzBubble(head, body = '', tone = null) { this.pz.head = head; this.setBubble(head, body, tone); this.startClock(); }
+  pzBubble(head, body = '', tone = null) {
+    this.pz.head = head;
+    this.bubble = { head, body, tone, clock: true };
+    if (!this.clock) this.startClock();
+    this.host.panel();
+  }
+  puzzleTime() {
+    const s = Math.floor((Date.now() - this.pz.start) / 1000);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
   startClock() {
     if (this.clock) clearInterval(this.clock);
     const pz = this.pz;
     pz.stopped = false;
     this.clock = setInterval(() => {
       if (pz !== this.pz || pz.stopped) return this.stopClock();
-      const s = Math.floor((Date.now() - pz.start) / 1000);
       const el = document.getElementById('t-clock');
-      if (el) el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+      if (el) el.textContent = this.puzzleTime();
     }, 500);
-    this.bubble.clock = true;
   }
   stopClock() { if (this.clock) { clearInterval(this.clock); this.clock = null; } if (this.pz) this.pz.stopped = true; this.bubble.clock = false; }
 
@@ -302,7 +316,7 @@ export class Trainer {
       this.correct(move);
       this.pz.idx++;
       if (this.pz.idx >= this.pz.moves.length || b.isCheckmate()) return this.puzzleDone();
-      this.setBubble('✓ Rätt! Fortsätt.', 'Hitta nästa drag.', 'good');
+      this.pzBubble('✓ Rätt! Fortsätt.', 'Hitta nästa drag.', 'good');
       this.locked = true;
       const reply = Move.fromUci(this.pz.moves[this.pz.idx]);
       this.later(500, () => { this.push(reply); this.pz.idx++; this.locked = false; this.puzzleActions(); });
@@ -333,21 +347,29 @@ export class Trainer {
     this.push(move);
     this.badges = [{ sq: move.to, kind: 'wrong' }]; this.tints = { [move.to]: 'bad' };
     this.host.redraw();
+    const token = this.token;
     const w = this.pz.wrong = { before, move, pv: null };
     this.setActions([['Visa följd', () => this.showFollowUp()], ['Försök igen', () => this.puzzleRetry(), 'primary'],
       ['Visa lösning', () => this.puzzleSolution()], ['Nästa pussel', () => this.nextPuzzle()]]);
     // Förklaringen tar oftast bara ett ögonblick. Mellantexten visas bara om den dröjer, annars blinkar den förbi.
-    this.later(800, () => { if (this.pz.wrong === w && !w.pv) this.setBubble('✕ Felaktig', `${san} fungerar inte här. Jag tittar på varför …`, 'bad'); });
+    this.later(800, () => { if (this.pz.wrong === w && !w.done) this.setBubble('✕ Felaktig', `${san} fungerar inte här. Jag tittar på varför …`, 'bad'); });
     const after = this.board;
     const info = await this.engine(after, 300);
-    if (this.pz?.wrong !== w) return;
+    if (this.pz?.wrong !== w || this.token !== token) return;
+    w.done = true;
     if (!info) return this.setBubble('✕ Felaktig', `${san} fungerar inte här.`, 'bad');
     w.pv = info.pv;
+    if (w.requested) this.showFollowUp();
     this.setBubble('✕ Felaktig', wrongReason(before, move, after, info.pv, this.pz.themes), 'bad');
   }
   showFollowUp() {
     const w = this.pz.wrong;
-    if (!w || !w.pv || w.shown) return;
+    if (!w || w.shown) return;
+    if (!w.done) {
+      w.requested = true;
+      return this.setBubble('Analyserar följden …', 'Dragen visas när Stockfish är klar.');
+    }
+    if (!w.pv?.length) return this.setBubble('Ingen fortsättning att visa', 'Försök igen eller visa lösningen.');
     w.shown = true;
     const pv = w.pv.slice(0, 3);
     this.write([['Så här straffas draget:', 'h']], true);
@@ -621,7 +643,7 @@ export class Trainer {
   rushStatus() {
     const r = this.rush;
     let clock = '';
-    if (r.end) { const left = Math.max(0, Math.floor((r.end - Date.now()) / 1000)); clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}   `; }
+    if (r.end) { const left = Math.max(0, Math.ceil((r.end - Date.now()) / 1000)); clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}   `; }
     return `${clock}Poäng ${r.score}   ${'✕'.repeat(r.strikes)}${'○'.repeat(3 - r.strikes)}`;
   }
   rushTick() {
@@ -638,6 +660,7 @@ export class Trainer {
     const target = 400 + 45 * r.score; // svårare för varje löst pussel
     const near = r.pool.filter(p => !r.used.has(p[0]) && Math.abs(p[3] - target) <= 80);
     const p = choice(near.length ? near : r.pool.filter(x => !r.used.has(x[0])));
+    if (!p) return this.rushEnd('Du har löst alla tillgängliga pussel.');
     r.used.add(p[0]);
     r.pz = { moves: p[2].split(' '), idx: 1, rating: p[3] };
     const board = new Board(p[1]);
@@ -649,6 +672,8 @@ export class Trainer {
   }
   rushMove(move) {
     const r = this.rush, pz = r.pz;
+    if (r.over || this.locked) return;
+    if (r.end && Date.now() >= r.end) return this.rushEnd('Tiden är slut!');
     const exp = Move.fromUci(pz.moves[pz.idx]);
     const b = this.board.pushed(move);
     if (move.eq(exp) || b.isCheckmate()) {
@@ -680,6 +705,7 @@ export class Trainer {
     const r = this.rush;
     if (r.over) return;
     r.over = true;
+    this.token++; // Avbryt väntande motdrag och byte av pussel.
     this.locked = true;
     const best = (this.state.rush_best ||= {});
     const record = r.score > (best[r.kind] || 0);
@@ -813,9 +839,9 @@ export class Trainer {
       this.setBubble('Inga missade gåvor att träna just nu', total ? `Du har ${total} sparade. Granska fler partier så hittar appen nya.`
         : 'Granska dina partier, så letar appen upp lägen där motståndaren gav bort något och du inte tog det.');
       this.write([['Varför det här?', 'h'],
-        ['I dina senaste partier gjorde motståndarna ungefär fyra stora misstag per parti, men du tog vara på färre än hälften. Det är det snabbaste sättet att vinna fler partier.', 'li'],
+        ['Ett misstag från motståndaren kan ge dig chansen att vinna material eller sätta matt.', 'li'],
         ['Här får du ställningen direkt efter motståndarens misstag. Hitta draget som tar vara på det.', 'li'],
-        ['Klarar du det kommer ställningen tillbaka efter 1, 3, 7, 14 och 30 dagar. Missar du kommer den tillbaka i morgon.', 'li']]);
+        ['Klarar du det kommer ställningen tillbaka efter 1, 3, 7, 14, 30 och 60 dagar. Missar du kommer den tillbaka i morgon.', 'li']]);
       this.setActions([['Välj partier att granska', () => this.pickAnalyse(), 'primary']]);
       return;
     }
@@ -831,7 +857,7 @@ export class Trainer {
     if (!due.length) {
       this.setBubble('Inga misstag att repetera just nu', `Du har ${total} sparade misstag. Nya läggs till automatiskt när du analyserar partier. Du kan också hämta och analysera dina senaste partier på en gång.`);
       this.write([['Så fungerar det', 'h'], ['Varje gång du gör ett misstag, en blunder eller missar en chans sparas ställningen.', 'li'],
-        ['Du får sedan hitta det bättre draget. Klarar du det kommer ställningen tillbaka efter 1, 3, 7, 14 och 30 dagar. Missar du kommer den tillbaka direkt.', 'li']]);
+        ['Du får sedan hitta det bättre draget. Klarar du det kommer ställningen tillbaka efter 1, 3, 7, 14, 30 och 60 dagar. Missar du kommer den tillbaka i morgon.', 'li']]);
       this.setActions([['Välj partier att granska', () => this.pickAnalyse(), 'primary']]);
       return;
     }
@@ -887,7 +913,8 @@ export class Trainer {
     this.later(800, () => { if (!done) this.setBubble('Kollar draget …', `Stockfish tittar på ${san}.`); }); // bara om det dröjer
     const info = await this.engine(b, 400);
     done = true;
-    if (!info || this.token !== t) return;
+    if (this.token !== t) return;
+    if (!info) { this.locked = false; return; }
     if (winPct(info.cp) >= winPct(this.mk.cp_best) - 6) { this.push(move); this.mistakeResult(true, false, san); } else {
       this.mkFailed = true;
       this.locked = false;
@@ -896,6 +923,7 @@ export class Trainer {
     }
   }
   mistakeResult(correct, shown = false, alt = null) {
+    this.token++; // Visa lösning kan tryckas medan ett alternativt drag analyseras.
     this.locked = true;
     const board = new Board(this.mk.fen);
     const best = Move.fromUci(this.mk.best);
@@ -1101,7 +1129,7 @@ export class Trainer {
     if (this.locked || this.board.turn !== this.userColor) return;
     const board = this.board;
     const info = await this.engine(board, 500);
-    if (!info || !info.pv.length) return;
+    if (!info || !info.pv.length || this.locked || board !== this.board) return;
     const m = info.pv[0];
     this.arrows = [{ from: m.from, to: m.to, kind: 'best' }];
     this.host.redraw();
@@ -1130,6 +1158,7 @@ export class Trainer {
     this.later(1100, () => this.endgameSolutionStep());
   }
   endgameMove(move) {
+    this.token++; // En eventuell ledtråd gäller den tidigare ställningen.
     this.push(move);
     this.egMoves++;
     const res = this.endgameCheck();
@@ -1153,7 +1182,7 @@ export class Trainer {
   // ---------- HTML: coachens bubbla ovanför brädet, listor och text under ----------
   coachHtml() {
     const b = this.bubble;
-    const clock = b.clock ? '<span class="ev" id="t-clock">0:00</span>' : '';
+    const clock = b.clock ? `<span class="ev" id="t-clock">${this.puzzleTime()}</span>` : '';
     // Rubriker som börjar med ✓ eller ✕ får samma SVG-märke som brädet i stället för textecknet.
     const head = String(b.head || '');
     const mark = head.startsWith('✓ ') ? icon('correct', 'cbadge') : head.startsWith('✕ ') ? icon('wrong', 'cbadge') : '';
@@ -1202,12 +1231,12 @@ function chartSvg(accs) {
   let s = `<svg class="chart" viewBox="0 0 ${w} ${h}">`;
   for (const v of [50, 75, 100]) {
     const y = h - 8 - (v / 100) * (h - 16);
-    s += `<line x1="30" y1="${y}" x2="${w - 6}" y2="${y}" stroke="#3c3a37" stroke-dasharray="2 3"/><text x="4" y="${y + 3}" fill="#a7a6a2" font-size="9">${v}</text>`;
+    s += `<line x1="30" y1="${y}" x2="${w - 6}" y2="${y}" stroke="var(--line)" stroke-dasharray="2 3"/><text x="4" y="${y + 3}" fill="var(--muted)" font-size="9">${v}</text>`;
   }
-  if (accs.length >= 2) {
-    const pts = accs.map((a, i) => [30 + i * (w - 40) / (accs.length - 1), h - 8 - (a / 100) * (h - 16)]);
-    s += `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#81b64c" stroke-width="2"/>`;
-    s += pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="#81b64c"/>`).join('');
-  } else if (accs.length) s += `<circle cx="33" cy="${h / 2}" r="3" fill="#81b64c"/>`;
+  if (accs.length) {
+    const pts = accs.map((a, i) => [30 + i * (w - 40) / Math.max(1, accs.length - 1), h - 8 - (a / 100) * (h - 16)]);
+    s += `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+    s += pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="var(--accent)"/>`).join('');
+  }
   return s + '</svg>';
 }
