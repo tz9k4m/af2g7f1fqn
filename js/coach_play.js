@@ -17,7 +17,7 @@ import * as strength from './coach_strength.js';
 // Snabbval: [Elo, namn]. Allt däremellan går att välja exakt med reglaget.
 export const PRESETS = [[250, 'Helt ny'], [450, 'Nybörjare'], [650, 'Nybörjare II'], [800, 'Hobby'], [1000, 'Medel'], [1200, 'Medel II'],
   [1500, 'Avancerad'], [1800, 'Stark'], [2200, 'Expert'], [2600, 'Mästare'], [3200, 'Maximal']];
-export const TIME_CONTROLS = [['none', 'Ingen klocka'], ['1+0', '1 min'], ['3+0', '3 min'], ['5+3', '5 | 3'], ['10+0', '10 min']];
+export const TIME_CONTROLS = [['none', 'Ingen klocka'], ['1+0', '1 min'], ['3+0', '3 min'], ['5+3', '5 min + 3 s/drag'], ['10+0', '10 min']];
 const DEFAULT_PREFS = { elo: null, color: 'r', tc: 'none', comments: 'off', stop: false, tempo: 'fast', adaptive: false, think: null, sloppy: 0, book: null };
 const BAD = ['inaccuracy', 'mistake', 'blunder', 'miss'];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -57,6 +57,7 @@ export class Coach extends Trainer {
     this.prefs = { ...DEFAULT_PREFS, ...store.get('coach_prefs', {}) };
     this.levels = store.get('coach_levels', []);
     this.moreOpen = false;
+    this.levelDraft = '';
     this.calibrated = strength.loadCalibration();
   }
 
@@ -286,8 +287,16 @@ export class Coach extends Trainer {
     this.later(Math.max(0, want - elapsed), () => this.coachPlayed(board, move));
   }
 
+  // På en mobil kan klockans intervall ha fördröjts medan appen låg i bakgrunden.
+  timeExpired() {
+    const side = this.cg.clock?.running;
+    if (side == null || this.paused || this.clockLeft(side) > 0) return false;
+    this.tick();
+    return true;
+  }
+
   coachPlayed(before, move) {
-    if (this.cg.over) return;
+    if (this.cg.over || this.timeExpired()) return;
     this.cg.thinking = false;
     const comment = this.prefs.comments === 'all' ? this.commentCoach(before, move) : null;
     if (this.viewK !== null) this.host.sound(before.isCapture(move) ? 'capture' : 'move-opponent');
@@ -300,6 +309,7 @@ export class Coach extends Trainer {
 
   // ---------- ditt drag ----------
   async coachUserMove(move) {
+    if (this.cg.over || this.timeExpired()) return;
     const before = this.board;
     const pre0 = this.cg.pre && this.cg.pre.fen === before.fen() ? this.cg.pre : null;
     this.locked = true;
@@ -481,7 +491,10 @@ export class Coach extends Trainer {
   goView(k, anim = null, back = false) {
     const n = this.plies();
     if (k === null) k = n;
-    if (this.viewK === null) this.seen = n;
+    if (this.viewK === null) {
+      this.seen = n;
+      if (!this.cg.waiting) this.host.notice(null);
+    }
     this.viewK = k >= n ? null : k;
     this.selected = null;
     if (back) this.host.sound('move-self');
@@ -716,7 +729,12 @@ export class Coach extends Trainer {
     }
     return this.setupHtml();
   }
-  barHtml() { return null; }
+  barHtml() {
+    if (this.cg && this.viewK !== null) {
+      return '<button class="gbtn full" id="c-live">Till senaste draget</button>';
+    }
+    return null;
+  }
   stripHtml() {
     if (!this.cg) return '';
     const h = this.cg.history, at = this.viewK ?? h.length - 1;
@@ -765,7 +783,7 @@ export class Coach extends Trainer {
         + `<label for="c-sloppy">Slarvighet <span id="c-sloppy-l">${sl} %</span></label><input type="range" id="c-sloppy" min="0" max="100" step="5" value="${sl}" style="--p:${sl}%">`
         + `<label for="c-book">Öppningsteori <span id="c-book-l">${book < 0 ? `Auto (${strength.autoBook(elo)} drag)` : book + ' drag'}</span></label>`
         + `<input type="range" id="c-book" min="-1" max="12" step="1" value="${book}" style="--p:${(book + 1) / 13 * 100}%">`
-        + `<div class="row"><input class="field" id="c-name" aria-label="Namn på nivån" placeholder="Namn på nivån" maxlength="24"><button class="btn go" id="c-save">Spara nivå</button></div>`
+        + `<div class="row"><input class="field" id="c-name" aria-label="Namn på nivån" placeholder="Namn på nivån" enterkeyhint="done" value="${esc(this.levelDraft)}" maxlength="24"><button class="btn go" id="c-save">Spara nivå</button></div>`
         + (this.levels.length ? '<div class="accts">' + this.levels.map((l, k) => `<div class="arow"><label><b>${esc(l.name)}</b><span class="hint">${l.elo}${l.sloppy ? ` · slarv ${Math.round(l.sloppy * 100)} %` : ''}</span></label><button class="ax" data-dellevel="${k}" aria-label="Ta bort ${esc(l.name)}">✕</button></div>`).join('') + '</div>' : '')
         + '</div>';
     }
@@ -773,15 +791,24 @@ export class Coach extends Trainer {
   }
 
   bind(root) {
-    if (this.cg) return;
+    if (this.cg) {
+      const live = root.querySelector('#c-live');
+      if (live) live.onclick = () => this.goView(null);
+      return;
+    }
     const P = this.prefs;
+    const pressed = (b, on) => {
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    };
     const syncLevel = () => {
       root.querySelectorAll('[data-level]').forEach(c => {
         const l = this.levels[+c.dataset.level];
-        c.classList.toggle('on', l.elo === this.elo() && l.think === P.think && l.book === P.book && l.sloppy === P.sloppy);
+        pressed(c, l.elo === this.elo() && l.think === P.think && l.book === P.book && l.sloppy === P.sloppy);
       });
     };
     syncLevel();
+    root.querySelectorAll('[data-preset], [data-cp] button').forEach(b => pressed(b, b.classList.contains('on')));
     const setElo = e => {
       P.elo = clampElo(e); this.savePrefs();
       const r = root.querySelector('#c-elo-r');
@@ -792,7 +819,7 @@ export class Coach extends Trainer {
       if (think && P.think == null) think.textContent = `Auto (${String(strength.autoThink(P.elo)).replace('.', ',')} s)`;
       if (book && P.book == null) book.textContent = `Auto (${strength.autoBook(P.elo)} drag)`;
       root.querySelector('#c-desc').textContent = this.eloDesc(P.elo);
-      root.querySelectorAll('[data-preset]').forEach(c => c.classList.toggle('on', +c.dataset.preset === P.elo));
+      root.querySelectorAll('[data-preset]').forEach(c => pressed(c, +c.dataset.preset === P.elo));
     };
     const r = root.querySelector('#c-elo-r');
     if (r) r.oninput = () => setElo(+r.value);
@@ -802,13 +829,19 @@ export class Coach extends Trainer {
       b.onclick = () => { const l = this.levels[+b.dataset.level]; Object.assign(P, { elo: l.elo, think: l.think, sloppy: l.sloppy, book: l.book }); this.savePrefs(); this.host.panel(true); };
     });
     root.querySelectorAll('[data-cp]').forEach(g => g.querySelectorAll('button').forEach(b => {
-      b.onclick = () => { P[g.dataset.cp] = b.dataset.v; this.savePrefs(); g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+      b.onclick = () => { P[g.dataset.cp] = b.dataset.v; this.savePrefs(); g.querySelectorAll('button').forEach(x => pressed(x, x === b)); };
     }));
     root.querySelectorAll('[data-cpsw]').forEach(c => { c.onchange = () => { P[c.dataset.cpsw] = c.checked; this.savePrefs(); }; });
     const tc = root.querySelector('#c-tc');
     if (tc) tc.onchange = () => { P.tc = tc.value; this.savePrefs(); };
     const more = root.querySelector('#c-more');
-    if (more) more.onclick = () => { this.moreOpen = !this.moreOpen; this.host.panel(true); };
+    if (more) more.onclick = () => {
+      this.moreOpen = !this.moreOpen;
+      this.host.panel(true);
+      const toggle = root.querySelector('#c-more');
+      toggle?.focus({preventScroll:true});
+      toggle?.scrollIntoView({block:this.moreOpen ? 'start' : 'nearest'});
+    };
     const range = (id, f, label) => {
       const el = root.querySelector(id);
       if (!el) return;
@@ -819,8 +852,16 @@ export class Coach extends Trainer {
     range('#c-book', v => { P.book = v < 0 ? null : v; }, () => (P.book === null ? `Auto (${strength.autoBook(this.elo())} drag)` : P.book + ' drag'));
     const save = root.querySelector('#c-save');
     if (save) {
+      const field = root.querySelector('#c-name');
+      field.oninput = () => { this.levelDraft = field.value; };
+      field.onkeydown = e => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        save.click();
+      };
       save.onclick = () => {
-        const name = root.querySelector('#c-name').value.trim() || `Nivå ${this.elo()}`;
+        const name = field.value.trim() || `Nivå ${this.elo()}`;
+        this.levelDraft = '';
         this.levels = this.levels.filter(l => l.name !== name).concat([{ name, elo: this.elo(), think: P.think, sloppy: +P.sloppy || 0, book: P.book }]);
         store.set('coach_levels', this.levels);
         this.host.panel(true);

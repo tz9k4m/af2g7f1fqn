@@ -467,6 +467,7 @@ function trainHubHtml() {
 
 // ---- Inställningar ------------------------------------------------------------------
 
+let pieceRequest = 0;
 function openSettings(section = null) {
   const P = prefs();
   const seg = (key, opts) => `<div class="seg" data-pref="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(P[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -500,19 +501,26 @@ function openSettings(section = null) {
     const control = row.querySelector('input,select');
     if (control) control.setAttribute('aria-label',row.querySelector('b').textContent);
   });
-  body.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { setPref('theme', b.dataset.theme); body.querySelectorAll('[data-theme]').forEach(x => x.classList.toggle('on', x === b)); }; });
+  const pressed = (b, active) => {
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+  };
+  body.querySelectorAll('[data-theme], [data-pieces], [data-pref] button').forEach(b => pressed(b, b.classList.contains('on')));
+  body.querySelectorAll('[data-theme]').forEach(b => { b.onclick = () => { setPref('theme', b.dataset.theme); body.querySelectorAll('[data-theme]').forEach(x => pressed(x, x === b)); }; });
   body.querySelectorAll('[data-pieces]').forEach(b => {
     b.onclick = async () => {
-      body.querySelectorAll('[data-pieces]').forEach(x => x.classList.toggle('on', x === b));
+      body.querySelectorAll('[data-pieces]').forEach(x => pressed(x, x === b));
+      const request = ++pieceRequest;
       await preloadPieces(b.dataset.pieces);
+      if (request !== pieceRequest) return;
       setPref('pieces', b.dataset.pieces);
     };
   });
   body.querySelectorAll('[data-pref]').forEach(g => g.querySelectorAll('button').forEach(b => {
-    b.onclick = () => { setPref(g.dataset.pref, b.dataset.v); g.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+    b.onclick = () => { setPref(g.dataset.pref, b.dataset.v); g.querySelectorAll('button').forEach(x => pressed(x, x === b)); };
   }));
   body.querySelectorAll('[data-pref-sw]').forEach(c => { c.onchange = () => setPref(c.dataset.prefSw, c.checked); });
-  $('s-pack').onchange = e => { setPref('pack', e.target.value); setTimeout(() => sound.play('move-self', true), 250); };
+  $('s-pack').onchange = e => { setPref('pack', e.target.value); stopDemo(); demo.push(setTimeout(() => sound.play('move-self', true), 250)); };
   $('s-vol').oninput = e => { e.target.style.setProperty('--p', e.target.value + '%'); setPref('volume', +e.target.value / 100); };
   $('s-vol').onchange = () => sound.play('move-self', true);
   const demo = [];
@@ -634,11 +642,13 @@ function setStrip(html, onPick) {
   const keep = st.scrollLeft;
   if (st.dataset.h !== html) { st.dataset.h = html; st.innerHTML = html; st.scrollLeft = keep; }
   const cur = st.querySelector('.cur');
+  if (!cur && onPick) st.scrollLeft = 0;
   if (cur) {
-    const left = cur.offsetLeft - st.clientWidth / 2 + cur.offsetWidth / 2;
-    st.scrollTo({ left, behavior: Math.abs(left - keep) > 400 ? 'auto' : 'smooth' });
+    const left = st.scrollLeft + cur.getBoundingClientRect().left - st.getBoundingClientRect().left
+      + (cur.offsetWidth - st.clientWidth) / 2;
+    st.scrollTo({ left, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(left - keep) > 400 ? 'auto' : 'smooth' });
   }
-  st.onclick = e => { const m = e.target.closest('[data-ply]'); if (m && onPick) onPick(+m.dataset.ply); };
+  st.onclick = e => { const m = e.target.closest('[data-ply]'); if (m && !m.classList.contains('off') && onPick) onPick(+m.dataset.ply); };
   stripEdges();
 }
 
@@ -718,7 +728,14 @@ function renderReview() {
   if (info && S.explainOpen) {
     const d = explained(i);
     const mover = isMine(i) ? 'Ditt drag' : 'Draget';
-    const groups = { move: d.sections.filter(s => !s[2] || s[2] === 'warn'), reply: d.sections.filter(s => s[2] === 'threat'), best: best ? d.sections.filter(s => s[2] === 'best') : [] };
+    // Inledningen återger ibland hela första punkten i genomgången.
+    const move = d.sections.filter(s => !s[2] || s[2] === 'warn')
+      .map(([title, items, kind]) => [title, items.filter(text => !d.coach.includes(text.trim())), kind])
+      .filter(([, items]) => items.length);
+    const groups = {
+      move, reply: d.sections.filter(s => s[2] === 'threat'),
+      best: best ? d.sections.filter(s => s[2] === 'best') : []
+    };
     if (!groups[S.step].length) S.step = 'move';
     const steps = [['move',mover],['reply','Svaret'],['best','Bättre drag']].filter(([key]) => groups[key].length);
     const tabs = steps.map(([key,label]) => `<button data-step="${key}" aria-pressed="${S.step === key}" class="${S.step === key ? 'on' : ''}">${label}</button>`).join('');
@@ -926,7 +943,7 @@ function renderVariation(anim) {
   layout({ evalbar: false });
   const m = v.idx > 0 ? v.moves[v.idx - 1] : null;
   draw(v.boards[v.idx], { last: m, anim, arrows: v.idx === 0 && v.moves.length ? [{ from: v.moves[0].from, to: v.moves[0].to, kind: v.kind === 'best' ? 'best' : 'threat' }] : [] });
-  let strip = '<button class="x" id="v-close">✕</button>';
+  let strip = '<button class="x" id="v-close" aria-label="Stäng variant">✕</button>';
   v.sans.forEach((s, k) => {
     const b = v.boards[k];
     const num = b.turn ? `<span class="n">${b.fullmoveNumber}.</span>` : k === 0 ? `<span class="n">${b.fullmoveNumber}…</span>` : '';
@@ -1124,6 +1141,24 @@ function toast(msg) {
 }
 
 let onSheetClose = null, returnFocus = null;
+// Anpassa dialogen när mobilens skärmtangentbord tar plats.
+function fitSheet() {
+  const box = $('sheet'), vp = window.visualViewport;
+  if (!vp || box.hidden) return;
+  const keyboard = vp.scale === 1 && innerHeight - vp.height > 100;
+  box.classList.toggle('keyboard', keyboard);
+  box.style.top = keyboard ? vp.offsetTop + 'px' : '';
+  box.style.bottom = keyboard ? 'auto' : '';
+  box.style.height = keyboard ? vp.height + 'px' : '';
+  box.querySelector('.sheet-card').style.maxHeight = keyboard ? '100%' : '';
+  const input = document.activeElement;
+  if (keyboard && box.contains(input) && input.matches('input,textarea')) {
+    input.scrollIntoView({block:'nearest'});
+  }
+}
+window.visualViewport?.addEventListener('resize', fitSheet);
+window.visualViewport?.addEventListener('scroll', fitSheet);
+
 function sheet(title, html) {
   if ($('sheet').hidden) returnFocus = document.activeElement;
   onSheetClose = null;
@@ -1131,6 +1166,7 @@ function sheet(title, html) {
   $('sheet-title').textContent = title;
   $('sheet-body').innerHTML = html;
   $('sheet').hidden = false;
+  fitSheet();
   $('sheet-body').scrollTop = 0;
   $('sheet-close').focus({preventScroll:true});
 }
@@ -1151,7 +1187,7 @@ $('sheet-close').onclick = closeSheet;
 $('sheet-close').innerHTML = svgIcon('close');
 $('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
 
-const parseNames = t => [...new Set(t.replace(/[;\s]+/g, ',').split(',').map(x => x.trim()).filter(Boolean))];
+const parseNames = t => [...new Map(t.split(/[,;\s]+/).filter(Boolean).map(n => [n.toLowerCase(), n])).values()];
 
 async function timedFetch(url) {
   return fetch(url, typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? {signal:AbortSignal.timeout(18000)} : {});
@@ -1188,19 +1224,16 @@ function setAccounts(known, active) {
 }
 
 function openAccounts() {
-  const returnToImport = $('f-list') && !$('sheet').hidden ? $('f-pgn').value : null;
+  const returnToImport = $('f-list') && !$('sheet').hidden;
   const draw = () => {
     const known = knownAccounts(), on = new Set(activeAccounts().map(x => x.toLowerCase()));
     const rows = known.map((n, k) => `<div class="arow"><label><input type="checkbox" data-k="${k}"${on.has(n.toLowerCase()) ? ' checked' : ''}><span class="sw2"></span><b>${esc(n)}</b></label>`
-      + `<button class="ax" data-del="${k}" aria-label="Ta bort">✕</button></div>`).join('');
+      + `<button class="ax" data-del="${k}" aria-label="Ta bort ${esc(n)}">✕</button></div>`).join('');
     sheet('Mina konton', `
       <p class="hint">Slå på de konton som är dina. Statistik, Mina misstag, Vanliga fel och lektionsförslagen bygger bara på partier från dem. Andra konton, t.ex. en kompis, kan du fortfarande hämta och granska.</p>
       <div class="accts">${rows || '<p class="hint" style="padding:12px 14px;margin:0">Inga konton än.</p>'}</div>
       <div class="row"><input class="field" id="a-new" aria-label="Nytt Chess.com-konto" placeholder="Lägg till konto" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn go" id="a-add">Lägg till</button></div>`);
-    if (returnToImport !== null) onSheetClose = () => {
-      openFetch(true); $('f-pgn').value = returnToImport;
-      if (!returnToImport) $('f-names').focus();
-    };
+    if (returnToImport) onSheetClose = () => openFetch(false);
     const body = $('sheet-body');
     body.querySelectorAll('[data-k]').forEach(c => {
       c.onchange = () => {
@@ -1230,7 +1263,7 @@ function openAccounts() {
 
 // Startsidan och träningen visar något annat när kontona ändras, så de ritas om.
 function accountsChanged() {
-  if (S.game) S.me = meOf(S.game.headers);
+  if (S.game) { S.me = meOf(S.game.headers); S.cache = {}; }
   if (S.tab === 'home') renderHome(false);
   else if (S.tab === 'train' && trainer && trainer.mode) trainer.setMode(trainer.mode);
 }
@@ -1246,27 +1279,35 @@ function gameRow(g, k, lower, check = '', note = '') {
     <div class="who2"><div>♔︎ ${nm(g.white)}</div><div>♚︎ ${nm(g.black)}</div></div><div class="meta">${note}${esc(tc || '')}<br>${date}</div></button>`;
 }
 
+// Ett oskickat parti finns bara i minnet tills det analyseras eller sidan stängs.
+let pgnDraft = '';
 function openFetch(pasteOnly = false) {
   const names = store.get('lookup', null) || activeAccounts().join(', ');
   const chips = knownAccounts().map(n => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('');
   sheet('Hämta parti', `
     <div class="importArt"><h3>${svgIcon('review')}Partigranskning</h3><b>Välj ett parti</b></div>
-    <h3 class="sourceLabel">Chess.com</h3><p class="hint">Ange ett eller flera användarnamn, separerade med komma.</p>
-    <div class="row"><input class="field" aria-label="Användarnamn på Chess.com" id="f-names" value="${esc(names)}" placeholder="användarnamn på chess.com" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="seg importSource" role="group" aria-label="Välj källa">
+      <button id="source-online" aria-controls="online-pane">Chess.com</button>
+      <button id="source-pgn" aria-controls="pgn-pane">PGN eller fil</button>
+    </div>
+    <div id="online-pane"><p class="hint">Ange ett eller flera användarnamn, separerade med komma.</p>
+    <div class="row"><input class="field" aria-label="Användarnamn på Chess.com" id="f-names" enterkeyhint="search" value="${esc(names)}" placeholder="användarnamn på chess.com" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="btn go" id="f-go">Hämta</button></div>
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <button class="link" id="f-accts">Vilka konton är dina? Träningen anpassas efter dem ›</button>
-    <div id="f-err" role="alert" class="err"></div><div class="games" id="f-list"></div>
+    <div id="f-err" role="alert" class="err"></div><div class="games" id="f-list"></div></div>
+    <div id="pgn-pane">
     <div class="pgnLine"><label for="f-pgn">PGN eller drag</label><button class="link" id="file-open">${svgIcon('book')}Öppna fil</button></div>
     <input type="file" id="pgn-file" accept=".pgn,.txt,text/plain,application/x-chess-pgn" hidden>
-    <textarea class="field" aria-label="PGN eller drag" spellcheck="false" id="f-pgn" placeholder="1. e4 e5 2. Nf3 …"></textarea>
-    <div id="pgn-error" class="err" role="alert"></div><div class="row"><button class="btn wide" id="f-paste">Analysera parti</button></div>`);
+    <textarea class="field" aria-label="PGN eller drag" spellcheck="false" autocorrect="off" autocapitalize="off" id="f-pgn" placeholder="1. e4 e5 2. Nf3 …"></textarea>
+    <div id="pgn-error" class="err" role="alert"></div><div class="row"><button class="btn wide" id="f-paste">Analysera parti</button></div></div>`);
   const list = $('f-list'), err = $('f-err');
   let serial = 0;
   const field = $('f-names');
   const current = id => id === serial && list.isConnected && !$('sheet').hidden;
   field.oninput = () => { serial++; err.textContent = ''; list.replaceChildren(); };
   const load = async () => {
+    if (document.activeElement === field) field.blur();
     const id = ++serial;
     const ns = parseNames(field.value);
     if (!ns.length) { err.textContent = 'Skriv ett användarnamn på chess.com.'; return; }
@@ -1298,7 +1339,7 @@ function openFetch(pasteOnly = false) {
   $('f-paste').onclick = () => {
     const pgn = $('f-pgn').value;
     try { loadGame(pgn); } catch (e) { $('pgn-error').textContent = e.message; $('f-pgn').focus(); return; }
-    closeSheet(); analyse(pgn, false, { restoreDraft: true });
+    pgnDraft = ''; closeSheet(); analyse(pgn, false, { restoreDraft: true });
   };
   const picker = $('pgn-file'), area = $('f-pgn'), warning = $('pgn-error');
   $('file-open').onclick = () => picker.click();
@@ -1312,13 +1353,26 @@ function openFetch(pasteOnly = false) {
       if ((text.match(/^\s*\[Event\s+"/gm) || []).length > 1) throw Error();
       loadGame(text);
       if (!area.isConnected || $('sheet').hidden) return;
-      area.value = text; warning.textContent = '';
+      area.value = pgnDraft = text; warning.textContent = '';
       $('f-paste').focus();
     } catch { warning.textContent = 'Kunde inte läsa filen. Välj en PGN-fil med ett enda parti.'; }
   };
-  $('f-pgn').oninput = () => { $('pgn-error').textContent = ''; };
-  if (pasteOnly === true) $('f-pgn').focus();
-  else if (names) load();
+  area.value = pgnDraft;
+  area.oninput = () => { pgnDraft = area.value; warning.textContent = ''; };
+  const showSource = pgn => {
+    $('online-pane').hidden = pgn;
+    $('pgn-pane').hidden = !pgn;
+    for (const [id, active] of [['source-online', !pgn], ['source-pgn', pgn]]) {
+      $(id).classList.toggle('on', active);
+      $(id).setAttribute('aria-pressed', String(active));
+    }
+    $('sheet-body').scrollTop = 0;
+    if (!pgn && names && !serial) load();
+  };
+  $('source-online').onclick = () => showSource(false);
+  $('source-pgn').onclick = () => showSource(true);
+  showSource(pasteOnly === true);
+  if (pasteOnly === true) area.focus();
 }
 
 const bookReady = loadBook();
@@ -1382,8 +1436,8 @@ async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null, restore
       }, MS_PER_POS, cancel.signal);
     } catch (e) {
       if (restoreDraft) {
+        pgnDraft = pgn;
         openFetch(true);
-        $('f-pgn').value = pgn;
         $('pgn-error').textContent = e.name === 'AbortError' ? 'Granskningen avbröts. Dina drag finns kvar.' : 'Analysen misslyckades: ' + e.message;
         return;
       }
@@ -1506,6 +1560,15 @@ function trainPanel(keepScroll) {
   if (custom !== null) $('bar').innerHTML = custom;
   else setBar(a.actions.map(([label, fn, style]) => (fn ? { label, fn, primary: style === 'primary', danger: style === 'danger' } : { ask: label })));
   a.bind($('app'));
+  if (S.tab === 'train' && a.list) {
+    panel.querySelectorAll('[data-item]').forEach(item => {
+      item.addEventListener('click', () => { a.listPosition = {mode:a.mode, top:sc.scrollTop}; }, {capture:true});
+    });
+    if (a.listPosition?.mode === a.mode) {
+      sc.scrollTop = a.listPosition.top;
+      a.listPosition = null;
+    }
+  }
   if (!players && S.tab === 'coach') {
     panel.querySelectorAll('.setrow').forEach(row => {
       const el = row.querySelector('input, select');
@@ -1608,7 +1671,9 @@ async function myRecentGames(limit) {
   const names = activeAccounts();
   if (!names.length) throw new Error('Välj vilka konton som är dina under Mina konton på startsidan först.');
   const all = [];
-  for (const nm of names) { try { all.push(...await recentGames(nm, limit)); } catch { /* nästa konto */ } }
+  let failed = 0;
+  for (const nm of names) { try { all.push(...await recentGames(nm, limit)); } catch { failed++; } }
+  if (failed === names.length) throw new Error('Kunde inte hämta partier. Kontrollera anslutningen och dina konton.');
   const seen = new Set();
   const games = all.sort((a, b) => b.end - a.end).filter(g => !seen.has(g.url) && seen.add(g.url)).slice(0, limit);
   if (!games.length) throw new Error('Hittade inga partier på chess.com.');
@@ -1637,23 +1702,34 @@ function chooseGames() {
       // Ungefär en halv minut per parti på en telefon.
       go.textContent = n ? `Granska ${n} ${n === 1 ? 'parti' : 'partier'} (≈ ${Math.max(1, Math.round(n / 2))} min)` : 'Välj partier';
     };
+    let loading = false, exhausted = false;
     const draw = () => {
       const todo = games.filter(g => !reviewed.has(g.key)).length;
       list.innerHTML = `<div class="gpick-bar"><span>${todo} av ${games.length} ogranskade</span><button class="link" id="g-all">${picked.size ? 'Avmarkera alla' : 'Markera ogranskade'}</button></div>`
         + games.map((g, k) => gameRow(g, k, lower, `<span class="gcheck${picked.has(k) ? ' on' : ''}"></span>`,
           reviewed.has(g.key) ? '<span class="done">✓ Granskad</span><br>' : '')).join('')
-        + '<button class="btn wide" id="g-more" style="margin-top:10px">Visa fler partier</button>';
+        + (exhausted ? '<p class="hint">Alla tillgängliga partier visas.</p>' : `<button class="btn wide" id="g-more" style="margin-top:10px" ${loading ? 'disabled' : ''}>${loading ? 'Hämtar…' : 'Visa fler partier'}</button>`);
       list.querySelectorAll('.game').forEach(el => {
-        el.onclick = () => { const k = +el.dataset.k; if (picked.has(k)) picked.delete(k); else picked.add(k); draw(); };
+        const k = +el.dataset.k;
+        el.setAttribute('aria-pressed', String(picked.has(k)));
+        el.onclick = () => {
+          if (picked.has(k)) picked.delete(k); else picked.add(k);
+          el.setAttribute('aria-pressed', String(picked.has(k)));
+          el.querySelector('.gcheck').classList.toggle('on', picked.has(k));
+          $('g-all').textContent = picked.size ? 'Avmarkera alla' : 'Markera ogranskade';
+          update();
+        };
       });
       $('g-all').onclick = () => {
         if (picked.size) picked.clear(); else games.forEach((g, k) => { if (!reviewed.has(g.key)) picked.add(k); });
         draw();
       };
-      $('g-more').onclick = load;
+      if ($('g-more')) $('g-more').onclick = load;
       update();
     };
     const load = async () => {
+      if (loading) return;
+      loading = true;
       const first = !games.length;
       limit += 30;
       const more = $('g-more'), error = $('g-err');
@@ -1661,13 +1737,19 @@ function chooseGames() {
       if (more) { more.disabled = true; more.textContent = 'Hämtar…'; }
       let fresh;
       try { fresh = await myRecentGames(limit); } catch (e) {
+        if (!list.isConnected || $('sheet').hidden) return;
+        loading = false;
+        limit -= 30;
         error.textContent = e.message;
-        if (first) list.innerHTML = '';
-        if (more) { more.disabled = false; more.textContent = 'Försök igen'; }
+        if (first) list.innerHTML = '<button class="btn wide" id="g-more">Försök igen</button>';
+        else draw();
+        $('g-more').onclick = load;
         return;
       }
       await bookReady;
       if (!list.isConnected || $('sheet').hidden) return;
+      loading = false;
+      exhausted = fresh.length < limit;
       reviewed = reviewedKeys();
       // Samma parti ska behålla sin bock när listan blir längre.
       const was = new Set([...picked].map(k => games[k].url));
@@ -1777,7 +1859,13 @@ async function openTab(tab, mode = null) {
     }
     if (S.tab !== tab) return;
   }
-  if (tab === 'train') return trainer.setMode(mode || trainer.mode || 'plan');
+  if (tab === 'train') {
+    const target = mode || trainer.mode || 'plan';
+    trainer.mode = null;
+    trainer.fromPlan = false;
+    trainer.listPosition = null;
+    return trainer.setMode(target);
+  }
   if (!coach.mode) return coach.setMode('coach');
   coach.resume();
   render();
@@ -1787,6 +1875,12 @@ async function openTab(tab, mode = null) {
 }
 
 function goBack() {
+  if (S.tab === 'train' && trainer && !trainer.list &&
+      ['lessons','patterns','openings','endgames'].includes(trainer.mode)) {
+    trainer.setMode(trainer.mode);
+    return;
+  }
+  if (S.tab === 'train' && trainer?.fromPlan) return trainer.setMode('plan');
   if (S.tab === 'review') {
     if (S.retry) { S.retry = null; return render(); }
     if (S.variation) { S.variation = null; return render(); }

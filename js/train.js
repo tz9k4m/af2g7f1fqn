@@ -149,6 +149,8 @@ export class Trainer {
     if (this.host.confirm) this.host.confirm(0);
     this.stopClock();
     if (this.rush) this.rush.over = true;
+    if (mode === 'plan') this.fromPlan = false;
+    else if (this.mode === 'plan') this.fromPlan = true;
     this.mode = mode;
     this.token++;
     this.reset();
@@ -187,17 +189,16 @@ export class Trainer {
     const streak = this.streak();
     this.setBubble('Dagens pass', `Ungefär 30 minuter. Pusselrating: ${Math.round(this.state.puzzle_rating)}. `
       + (streak ? `Du har tränat ${streak} dag${streak !== 1 ? 'ar' : ''} i rad.` : 'Börja en ny svit idag!'));
-    const rows = [['Att göra idag', 'h']];
-    for (const [name, done, goal, unit] of goals) {
-      if (goal === 0) rows.push([`○  ${name}: inga att repetera just nu. Granska fler partier för att fylla på.`, 'muted']);
-      else if (done >= goal) rows.push([`✓  ${name}: ${done}/${goal} ${unit}`, 'done']);
-      else rows.push([`○  ${name}: ${done}/${goal} ${unit}`, 'li']);
-    }
-    rows.push(['○  Spela ett långsamt parti (15|10) och gå igenom det i Partigranskning.', 'li']);
+    const next = goals.find(([, done, goal]) => goal > 0 && done < goal);
+    this.showList(goals.map(([name, done, goal, unit]) => {
+      const completed = goal > 0 && done >= goal;
+      const progress = goal ? `${Math.min(done, goal)} av ${goal} ${unit}` : 'Inga att repetera nu. Välj partier att granska.';
+      return [(completed ? '✓ ' : '') + name, progress];
+    }), k => goals[k][4](), goals.indexOf(next));
+    const rows = [['Extra träning', 'h'], ['Spela ett långsamt parti (15|10) och gå igenom det i Partigranskning.', 'li']];
     rows.push(['Varför just det här?', 'h']);
     for (const r of this.D.plan_advice) rows.push([r, r.startsWith('  ') ? 'li' : null]);
     this.write(rows);
-    const next = goals.find(([, done, goal]) => goal > 0 && done < goal);
     this.setActions(next ? [[`Fortsätt: ${next[0].replace(' (i veckan)', '')}`, next[4], 'primary']]
       : [['Klart för idag! Fler pussel', () => this.openTactics('normal'), 'primary']]);
   }
@@ -400,7 +401,7 @@ export class Trainer {
   puzzleHint() {
     if (this.pz.idx >= this.pz.moves.length || this.locked) return;
     const m = this.puzzleExpected();
-    if (this.rings.length >= 2) return;
+    if (this.rings.length >= 2) return this.clearHint(() => this.puzzleActions());
     this.pz.hints++;
     const skip = ['short', 'long', 'veryLong', 'oneMove', 'master', 'advantage', 'crushing', 'middlegame', 'opening', 'endgame'];
     const names = this.pz.themes.filter(t => this.D.themes[t] && !skip.includes(t)).map(t => this.D.themes[t]);
@@ -417,7 +418,15 @@ export class Trainer {
     this.host.redraw();
     this.puzzleActions();
   }
-  hintLabel() { return this.rings.length ? 'Visa draget' : 'Ledtråd'; }
+  hintLabel() { return this.rings.length >= 2 ? 'Dölj pil' : this.rings.length ? 'Visa draget' : 'Ledtråd'; }
+  clearHint(refresh) {
+    this.rings = [];
+    this.arrows = [];
+    this.host.redraw();
+    if (this.isPuzzleMode()) this.pzBubble('Din tur', 'Hitta draget på egen hand.');
+    else this.setBubble('Din tur', 'Hitta ett bättre drag.');
+    refresh();
+  }
   puzzleSolution() {
     if (this.pz.idx >= this.pz.moves.length || (this.locked && !this.pz.wrong)) return;
     if (this.pz.wrong) {
@@ -614,7 +623,7 @@ export class Trainer {
     const perfect = L.errors === 0;
     this.setBubble('✓ Lektionen klar!' + (perfect ? ' Utan fel!' : ''), `${L.data.name}: ${L.data.challenges.length} utmaningar. Använd det i ditt nästa parti!`, 'good');
     this.host.celebrate();
-    this.setActions([['Nästa lektion', () => this.setMode('lessons'), 'primary'], ['Träna mönstret med pussel', () => this.setMode('patterns')]]);
+    this.setActions([['Välj lektion', () => this.setMode('lessons'), 'primary'], ['Träna mönstret med pussel', () => this.setMode('patterns')]]);
   }
 
   // ----- puzzle rush -----
@@ -887,7 +896,8 @@ export class Trainer {
   }
   // Första trycket visar pjäsen, andra draget. Då räknas ställningen inte som löst på egen hand.
   mistakeHint() {
-    if (this.locked || this.rings.length >= 2) return;
+    if (this.locked) return;
+    if (this.rings.length >= 2) return this.clearHint(() => this.mistakeActions());
     const best = Move.fromUci(this.mk.best);
     if (!this.rings.length) {
       this.rings = [best.from];
@@ -1004,7 +1014,7 @@ export class Trainer {
   openSelected(k) {
     const op = this.opList[k];
     this.hideList();
-    this.op = op; this.opIdx = 0; this.opErrors = 0;
+    this.op = op; this.opIdx = 0; this.opErrors = 0; this.opShownAt = -1;
     this.userColor = op.color;
     this.setBoard(new Board());
     this.setBubble(op.name, 'Titta på förklaringarna till varje drag. När det är din tur: spela draget.');
@@ -1042,6 +1052,7 @@ export class Trainer {
       this.setBubble('✓ Rätt!', text, 'good');
       this.opContinue();
     } else {
+      this.opShownAt = this.opIdx;
       this.opErrors++;
       this.arrows = [{ from: exp.from, to: exp.to, kind: 'best' }];
       this.wrong(move);
@@ -1053,8 +1064,10 @@ export class Trainer {
   opHint() { if (this.opIdx < this.op.moves.length && this.board.turn === this.userColor) this.setBubble('Idén', this.op.moves[this.opIdx][1]); }
   opShow() {
     if (this.opIdx < this.op.moves.length && this.board.turn === this.userColor) {
-      this.opErrors++;
+      if (this.opShownAt !== this.opIdx) this.opErrors++;
+      this.opShownAt = this.opIdx;
       const e = this.opExpected();
+      this.setBubble('Spela ' + this.op.moves[this.opIdx][0], this.op.moves[this.opIdx][1]);
       this.arrows = [{ from: e.from, to: e.to, kind: 'best' }];
       this.host.redraw();
     }
@@ -1091,10 +1104,13 @@ export class Trainer {
     const goal = { mate: 'Ge schack matt.', promote: 'Gör en ny dam av bonden.', hold: `Håll remi i ${this.eg.moves || 20} drag.` }[this.eg.goal];
     this.setBubble(this.eg.name, goal);
     this.write([['Så gör man', 'h'], ...this.eg.tips.map(t => [t, 'li'])]);
-    this.setActions([['Bästa draget', () => this.endgameHint()], ['Hela lösningen', () => this.endgameSolution()],
-      ['Börja om', () => this.endgameSelected(k)], ['Listan', () => this.setMode('endgames')]]);
+    this.endgameActions(k);
     this.onMove = m => this.endgameMove(m);
     if (this.board.turn !== this.userColor) this.endgameReply(); else this.locked = false;
+  }
+  endgameActions(k) {
+    this.setActions([['Bästa draget', () => this.endgameHint()], ['Hela lösningen', () => this.endgameSolution()],
+      ['Börja om', () => this.endgameSelected(k)], ['Listan', () => this.setMode('endgames')]]);
   }
   // Returnerar [klart, lyckades, text] eller null om övningen fortsätter.
   endgameCheck() {
@@ -1141,18 +1157,39 @@ export class Trainer {
     this.locked = true;
     this.arrows = [];
     this.write([['Lösningen steg för steg', 'h']], true);
-    this.setBubble('Så här gör man', 'Titta på brädet. Varje drag förklaras här nedanför.');
-    this.endgameSolutionStep();
+    this.endgamePlayback(false);
+  }
+  endgamePlayback(paused, failed = false) {
+    // Avbryt både schemalagda drag och svar från en pågående motorsökning.
+    this.token++;
+    const k = this.D.endgames.indexOf(this.eg);
+    this.setActions([
+      [paused ? (failed ? 'Försök igen' : 'Fortsätt') : 'Pausa', () => this.endgamePlayback(!paused), 'primary'],
+      ['Försök själv', () => this.endgameSelected(k)],
+      ['Listan', () => this.setMode('endgames')],
+    ]);
+    if (paused) {
+      this.setBubble(failed ? 'Kunde inte visa nästa drag' : 'Lösningen är pausad',
+        failed ? 'Försök igen från samma ställning.' : 'Tryck Fortsätt när du vill se nästa drag.');
+    } else {
+      this.setBubble('Lösningen steg för steg', 'Du kan pausa när du vill.');
+      this.endgameSolutionStep();
+    }
   }
   async endgameSolutionStep() {
     const res = this.endgameCheck();
     if (res) return this.endgameFinish(res);
     const board = this.board;
     const you = board.turn === this.userColor;
+    const token = this.token;
     const info = await this.engine(board, 500);
-    if (!info || !info.pv.length) return;
+    if (token !== this.token) return;
+    if (!info?.pv.length) return this.endgamePlayback(true, true);
     const m = info.pv[0];
-    this.write([[`  ${you ? 'Du' : 'Motståndaren'}: ${moveText(board, m)}.`, 'li']], true);
+    const who = you ? 'Du' : 'Motståndaren';
+    const explanation = moveText(board, m);
+    this.setBubble(who, cap(explanation) + '.');
+    this.write([[`  ${who}: ${explanation}.`, 'li']], true);
     this.push(m, [{ from: m.from, to: m.to, kind: you ? 'best' : 'threat' }]);
     if (you) this.egMoves++;
     this.later(1100, () => this.endgameSolutionStep());
@@ -1168,8 +1205,15 @@ export class Trainer {
   async endgameReply() {
     this.locked = true;
     this.setBubble(this.eg.name, 'Stockfish tänker …');
+    const token = this.token;
     const info = await this.engine(this.board, 400);
-    if (!info || !info.pv.length) return;
+    if (token !== this.token) return;
+    if (!info?.pv.length) {
+      const k = this.D.endgames.indexOf(this.eg);
+      this.setBubble('Motdraget kunde inte hämtas', 'Försök igen från samma ställning.');
+      return this.setActions([['Försök igen', () => { this.endgameActions(k); this.endgameReply(); }, 'primary'],
+        ['Börja om', () => this.endgameSelected(k)], ['Listan', () => this.setMode('endgames')]]);
+    }
     if (this.eg.goal === 'hold' && info.cp < -400) return this.endgameFinish([true, false, 'Ställningen är förlorad nu.']);
     this.push(info.pv[0]);
     const res = this.endgameCheck();
@@ -1199,7 +1243,7 @@ export class Trainer {
     let h = '';
     if (this.isPuzzleMode() && this.pz) {
       const m = this.autoNextMode();
-      h += `<div class="autonext fit"><span>Nästa pussel direkt</span><div class="seg" role="radiogroup">${[['off', 'Av'], ['always', 'Alltid'], ['correct', 'Bara rätt']]
+      h += `<div class="autonext fit"><span>Nästa pussel direkt</span><div class="seg" role="radiogroup" aria-label="Nästa pussel direkt">${[['off', 'Av'], ['always', 'Alltid'], ['correct', 'Bara rätt']]
         .map(([k, l]) => `<button data-autonext="${k}" class="${m === k ? 'on' : ''}" role="radio" aria-checked="${m === k}">${l}</button>`).join('')}</div></div>`;
     }
     h += '<div class="pad">';
