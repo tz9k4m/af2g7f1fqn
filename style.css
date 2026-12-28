@@ -623,7 +623,7 @@ input[type="range"]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bo
 }
 
 /* ---------- Bredare skärmar (surfplatta, liggande): brädet och panelen som en enhet i mitten ---------- */
-@media (min-width: 820px) and (min-aspect-ratio: 1/1) {
+@media (min-width: 820px) and (min-aspect-ratio: 1/1), (min-width:600px) and (max-height:540px) {
   #app { max-width: none; display: grid; grid-template-columns: auto minmax(320px, 400px); grid-template-rows: auto 1fr auto; column-gap: 28px;
     justify-content: center; padding-left: max(24px, var(--safe-l)); padding-right: max(24px, var(--safe-r)); }
   #app > .top { grid-column: 1 / -1; }
@@ -845,7 +845,7 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
 .titem span,.trows p.muted{font-size:14px}
 .autonext{margin:4px 12px;padding:8px}
 .ledger,.overview h3,.trend,.matchHead{display:none}
-@media(min-width:820px) and (min-aspect-ratio:1/1){
+@media(min-width:820px) and (min-aspect-ratio:1/1), (min-width:600px) and (max-height:540px){
  #app.noboard:not(.v-home){max-width:760px}
  #app.noboard .stage{padding:0 12px}
  #app:not(.v-home) .top{height:74px}
@@ -915,6 +915,123 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
  .overview .trend{margin-inline:0}
  .overview .sumbar{background:var(--surface)}
 }
-@media(min-width:820px) and (min-aspect-ratio:1/1){
+@media(min-width:820px) and (min-aspect-ratio:1/1), (min-width:600px) and (max-height:540px){
  #app[data-area=train]:not(.noboard) #panel::before{content:'';display:block;background:url(rook.webp) center 22%/cover;aspect-ratio:2.5;border-radius:18px;margin-bottom:16px}
+}
+
+/* Interaktion, kontrast och små skärmar */
+:root{scrollbar-color:var(--surface-3) transparent;scrollbar-width:thin}
+*:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:where(button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:where(.sw,.arow label):has(input:focus-visible) span:is(.sw2,.sw span){outline:2px solid var(--accent);outline-offset:3px}
+.arow input{display:block;position:absolute;opacity:0;width:42px;height:26px;margin:0}
+.arow label,.arow b,.row .field,.progressrow button,.progressrow span,.modes span{min-width:0;overflow-wrap:anywhere}
+.arow label,.sw,.arow input{cursor:pointer}
+.arow .sw2{pointer-events:none}
+.arow .ax{flex:none}
+.sheet-body{overscroll-behavior:contain}
+.sheet-head{flex:none;min-height:60px;padding-block:8px}
+.sheet .set-h:first-child{margin-top:4px}
+.themes{grid-template-columns:repeat(6,minmax(0,1fr))}
+.themes button,.psets button{min-width:0;background:var(--surface-2)}
+.setrow input[type=range]{min-width:0}
+.sheet-body .game,.tlist .titem{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;text-align:left}
+.tlist .titem.rec,.sheet-body .game:has(.gcheck.on){background:var(--accent-soft)}
+.tlist .titem:last-child{border:0}
+.tlist .titem:focus-visible,.sheet-body .game:focus-visible{outline-offset:-3px}
+.pgnLine{display:flex;align-items:center;justify-content:space-between;margin-top:12px;border-top:1px solid var(--line);padding-top:10px;font-weight:650}
+.pgnLine button{display:flex;gap:6px;align-items:center}
+.pgnLine svg{width:18px;height:18px}
+#pgn-error:not(:empty),.err:not(:empty){font-size:14px;overflow-wrap:anywhere}
+#busy-stop[hidden]{display:none}
+#busy-stop{margin-top:18px;background:var(--surface-2);min-height:44px}
+#busy-stop:disabled{opacity:.55}
+.gbtn{text-shadow:none}
+.actionbar .abtn.on{background:var(--accent-soft)}
+.actionbar .abtn .lbl{height:auto;max-height:30px;white-space:normal;line-height:1.16;overflow-wrap:anywhere}
+.stripwrap .sarrow:disabled{color:var(--muted);cursor:default}
+.strip .mv.cur{box-shadow:inset 0 -2px var(--accent)}
+#app.noboard .stage{width:auto}
+#app.noboard .actionbar:empty{display:none}
+.v-home .home .vista p{overflow-wrap:anywhere}
+#app:not(.v-home) .hbtn{flex:none}
+:root[data-theme=light] .board .viewtag .new,:root[data-theme=light] .pbar .clock.on{color:white}
+@media(prefers-color-scheme:light){
+ :root:not([data-theme]){--bg:#f4f7f6;--accent:#13805d;--accent-hi:#106c50;--accent-soft:#12835c15;--muted:#596666}
+ :root:not([data-theme]) :is(.home .tile .ti,.modes i){color:color-mix(in srgb,var(--tone),black 40%)}
+}
+@media(prefers-color-scheme:dark){
+ :root:not([data-theme]){--bg-2:#0e1213;--surface-2:#22292a;--surface-3:#2c3435;--fg:#f6f8f7;--fg-2:#dce4e2;--muted:#a3afaf}
+}
+@media(hover:hover){
+ .tlist .titem:hover,.sheet-body .game:hover,.actionbar .abtn:not(:disabled):hover,.v-home .hbtn:hover,#app:not(.v-home) .hbtn:hover{background:var(--surface-3)}
+ .sectionline button:hover,.link:hover{text-decoration:underline;text-underline-offset:4px}
+}
+@media(max-width:980px) and (min-width:861px){
+ #app.v-home .tabbar button{padding-inline:10px}
+ #app.v-home .tabbar{left:54%}
+}
+@media(max-width:860px){
+ .v-home .home{width:min(var(--page),calc(100% - 24px))}
+ .v-home .tabbar button{min-height:52px;justify-content:center}
+}
+@media(max-width:680px){
+ #app:not(.v-home) .top:not(:has(.hright button:nth-child(2))){grid-template-columns:54px minmax(0,1fr) 54px}
+ #app:not(.v-home) .hright{padding-right:6px}
+ .sheet-body{padding-inline:14px}
+ .sheet-body .setrow:has(.seg){align-items:stretch;flex-direction:column}
+ .themes{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .themes i{aspect-ratio:1.6}
+ .sheet-body .setrow .seg button{padding-inline:4px}
+ .sheet .setrow .vol{width:60%}
+ .sheet .srow,.sumsheet .players{grid-template-columns:minmax(0,1fr) 54px 32px 54px}
+ .sheet .srow>div:first-child{overflow-wrap:anywhere}
+ .sheet .srow .c{font-size:15px}
+ .sheet .setrow:has(#s-test)>span{flex:1}
+ .autonext{justify-content:center}
+ .autonext>span{font-size:13px}
+ .autonext .seg button{padding:4px;line-height:1.1}
+ .actionbar .abtn{min-height:50px}
+ .actionbar .gbtn{padding-inline:6px}
+ .actionbar .gbtn:not(.full){white-space:normal;font-size:16px;line-height:1.15}
+ .v-home .top{width:min(var(--page),calc(100% - 24px))}
+}
+@media(max-width:380px){
+ #app:not(.v-home) .top h1{font-size:15px}
+ .vista h2{font-size:27px}
+ .vista .actions button{font-size:13px}
+ .vista.practice .actions{width:60%}
+ .v-home #h-title{font-size:18px}
+ .sheet .srow,.sumsheet .players{grid-template-columns:minmax(0,1fr) 46px 28px 46px}
+ .autonext .seg{flex-basis:100%}
+ .levelcard .chip{flex:1 0 46px}
+ .progressrow button{font-size:12px;padding-inline:1px}
+ .progressrow b{font-size:14px}
+}
+@media(max-height:540px) and (orientation:landscape){
+ #app:not(.v-home) .top{height:48px}
+ #app:not(.v-home) .top h1{font-size:17px}
+ #app:not(.v-home) .hbtn{height:40px;width:40px}
+ #app.v-home .top{height:56px}
+ #app.v-home .tabbar{top:calc(5px + var(--safe-t))}
+ #app:not(.noboard):not(.v-home) .coachbox{height:64px;padding-block:3px}
+ .actionbar .abtn{min-height:42px}
+ .actionbar .abtn .icw{height:22px}
+ #app:not(.v-home):not(.noboard) .actionbar{padding-block:3px max(4px,var(--safe-b))}
+ .matchHead{min-height:90px;padding:14px}
+ .matchHead p{font-size:19px}
+ #app[data-area=train]:not(.noboard) #panel::before{display:none}
+}
+@media(max-height:540px) and (max-width:599px){
+ #app:not(.v-home):not(.noboard)>.scroll{overflow-y:auto;justify-content:flex-start}
+ #app:not(.v-home):not(.noboard) main#panel{flex:none;overflow:visible;mask-image:none}
+}
+
+.busy-card{animation:none}
+@media(min-width:600px) and (max-height:540px){
+ #app:not(.v-home):not(.noboard){grid-template-columns:auto minmax(0,320px);column-gap:12px;padding-inline:max(12px,var(--safe-l)) max(12px,var(--safe-r))}
+ #app:not(.v-home):not(.noboard) main#panel{padding-top:4px}
+ .overview,.ledger{padding:10px}
+ .overview .sumbar{margin:4px 0 10px}
+ .matchHead{min-height:0}
 }

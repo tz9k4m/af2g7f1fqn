@@ -2,7 +2,7 @@
 <html lang="sv">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -55,11 +55,11 @@
     <main id="panel"></main>
   </div>
 
-  <nav class="actionbar" id="bar"></nav>
-  <nav class="tabbar" id="tabbar" hidden></nav>
+  <nav class="actionbar" id="bar" aria-label="Åtgärder"></nav>
+  <nav class="tabbar" id="tabbar" aria-label="Huvudmeny" hidden></nav>
 </div>
 
-<div class="sheet" id="sheet" hidden>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
   <div class="sheet-card">
     <div class="sheet-head"><b id="sheet-title"></b><button class="x" id="sheet-close" aria-label="Stäng"></button></div>
     <div class="sheet-body" id="sheet-body"></div>
@@ -71,6 +71,7 @@
     <div class="busy-top"><span class="busy-title" id="busy-title">Granskar partiet</span><span class="busy-pct" id="busy-pct">0 %</span></div>
     <div class="progress"><div id="busy-bar"></div></div>
     <div class="busy-text" id="busy-text">Stockfish analyserar…</div>
+    <button class="btn wide" id="busy-stop" hidden>Avbryt granskning</button>
   </div>
 </div>
 
