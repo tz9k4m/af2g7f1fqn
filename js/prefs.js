@@ -5,6 +5,7 @@ import { store } from './store.js';
 import * as sound from './sound.js';
 
 export const THEMES = [
+  { key: 'mint', name: 'Mint', img: 'boards/mint.svg', light: '#d3e6dc', dark: '#548878', last: '#ffcf51', lastA: 0.62 },
   { key: 'gra', name: 'Grå', img: 'boards/gra.png', light: '#908e8c', dark: '#6d6b69', last: '#d9c75a', lastA: 0.45 },
   { key: 'tra', name: 'Trä', img: 'boards/tra.jpg', light: '#e3c9a0', dark: '#a2754a', last: '#e8d659', lastA: 0.5 },
   { key: 'marmor', name: 'Marmor', img: 'boards/marmor.jpg', light: '#cfccc5', dark: '#85817a', last: '#e2c766', lastA: 0.5 },
@@ -20,7 +21,7 @@ export const PIECE_SETS = [
 ];
 export const SPEEDS = { fast: 300, normal: 430, slow: 620 }; // ms per drag när Nästa misstag spelar fram partiet
 
-const DEFAULTS = { theme: 'gra', pieces: 'cburnett', sound: true, volume: 0.8, pack: 'builtin', coords: true, scheme: 'auto', replay: 'normal' };
+const DEFAULTS = { theme: 'mint', pieces: 'cburnett', sound: true, volume: 0.8, pack: 'builtin', coords: true, scheme: 'dark', replay: 'normal' };
 let P = { ...DEFAULTS, ...store.get('prefs', {}) };
 const listeners = [];
 
@@ -61,7 +62,7 @@ export function apply() {
   if (!root.dataset.theme) delete root.dataset.theme;
   const meta = document.querySelector('meta[name="theme-color"]');
   const light = P.scheme === 'light' || (P.scheme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
-  if (meta) meta.content = light ? '#f4f2ee' : '#1f1e1c';
+  if (meta) meta.content = light ? '#f4f2ee' : '#101415';
   sound.configure({ sound: P.sound, volume: P.volume, pack: P.pack });
 }
 

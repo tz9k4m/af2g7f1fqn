@@ -221,6 +221,7 @@ function setEval(cp) {
 // ---- Ramen: rubrik, coach, dragrad och knapprad ------------------------------------
 
 function header(title, { back = true, close = false, right = [] } = {}) {
+  $('app').dataset.area = S.tab;
   $('h-title').textContent = title;
   const b = $('h-back');
   b.hidden = !back;
@@ -355,14 +356,17 @@ function setTabbar(active) {
 function renderHome() {
   const hub = S.hub || 'start';
   header(hub === 'train' ? 'Träning' : 'Schackreview', { back: false, right: [
-    ...(hub === 'start' ? [{ icon: 'search', label: 'Hämta parti', fn: openFetch }] : []), { icon: 'gear', label: 'Inställningar', fn: openSettings }] });
+    { icon: 'person', label: 'Mina konton', fn: openAccounts }, { icon: 'gear', label: 'Inställningar', fn: openSettings }] });
   const home = $('home');
   home.innerHTML = hub === 'train' ? trainHubHtml() : startHubHtml();
   const on = (id, f) => { const e = $(id); if (e) e.onclick = f; };
   on('h-review', () => (S.game ? openTab('review') : openFetch()));
   on('h-coach', () => openTab('coach'));
   on('h-acct', openAccounts);
-  on('h-fetch', openFetch);
+  on('h-fetch', () => { openFetch(); if (!S.game) $('f-pgn').focus(); });
+  $('h-title').innerHTML = svgIcon('knight') + 'Schackreview';
+
+  $('scroll').scrollTop = 0;
   on('h-train', () => { S.hub = 'train'; renderHome(); });
   on('h-plan', () => openTab('train', 'plan'));
   home.querySelectorAll('[data-m]').forEach(e => { e.onclick = () => openTab('train', e.dataset.m); });
@@ -372,18 +376,28 @@ function renderHome() {
 }
 
 function startHubHtml() {
-  const h = S.game ? S.game.headers : null;
-  const last = h ? `${esc(h.White || 'Vit')} mot ${esc(h.Black || 'Svart')}` : 'Hämta ett parti från chess.com';
-  const chev = svgIcon('chev', 'chev');
-  let html = `<button class="hero" id="h-review"><span class="hi" style="background:var(--accent)">${svgIcon('review')}</span><div><b>Partigranskning</b><span>${last}</span></div>${chev}</button>`;
-  html += `<button class="hero" id="h-coach" style="animation-delay:40ms"><span class="hi" style="background:linear-gradient(160deg,#6a9a3c,#34521f)"><img src="${pieceCode('wN')}" alt=""></span><div><b>Spela med coach</b><span>${esc(coachSub())}</span></div>${chev}</button>`;
-  html += `<button class="hero" id="h-fetch" style="animation-delay:80ms"><span class="hi" style="background:var(--surface-3);color:var(--fg)">${svgIcon('search')}</span><div><b>Hämta parti</b><span>Dina senaste partier från chess.com, eller klistra in PGN</span></div>${chev}</button>`;
-  html += `<button class="hero" id="h-train" style="animation-delay:120ms"><span class="hi" style="background:#5b8bb0">${svgIcon('target')}</span><div><b>Träning</b><span>${esc(trainSub())}</span></div>${chev}</button>`;
-  const mine = activeAccounts();
-  html += `<button class="acct" id="h-acct"><span>Träningen anpassas efter</span><b>${mine.length ? esc(mine.join(', ')) : 'inget konto valt'}</b>${svgIcon('chev')}</button>`;
-  return html;
+  const h = S.game?.headers, mine = activeAccounts(), st = store.get('traning', {});
+  const days = streakDays(st);
+  return `<div class="vista">
+    <div class="kicker">${svgIcon('review')} Partianalys</div>
+    <h2>${h ? 'Fortsätt granska' : 'Granska ditt parti'}</h2>
+    <p>${h ? esc(h.White || 'Vit')+' mot '+esc(h.Black || 'Svart') : 'Se dina bästa drag och lär av dina misstag med Stockfish.'}</p>
+    <div class="actions"><button id="h-review">${svgIcon(h?'play':'search')}${h?'Fortsätt':'Hämta parti'}</button>
+    <button id="h-fetch">${svgIcon(h?'search':'paste')}${h?'Nytt parti':'Klistra in PGN'}</button></div>
+  </div>
+  <div class="sectionline"><h2>Träna schack</h2><button id="h-train">All träning</button></div>
+  <div class="modes">
+   <button id="h-coach"><i>${svgIcon('knight')}</i><span><b>Spela med coach</b><small>${esc(coachSub())}</small></span></button>
+   <button data-m="tactics"><i>${svgIcon('puzzle')}</i><span><b>Lös pussel</b><small>Öva taktik på din nivå</small></span></button>
+   <button id="h-plan"><i>${svgIcon('calendar')}</i><span><b>Dagens pass</b><small>30 min anpassad träning</small></span></button>
+  </div>
+  <div class="sectionline"><h2>Dina framsteg</h2><button data-m="stats">Statistik</button></div>
+  <div class="progressrow">
+    <button data-m="tactics">${svgIcon('trophy')}<span>Pusselrating<b>${Math.round(st.puzzle_rating||600)}</b></span></button>
+    <button data-m="stats">${svgIcon('fire')}<span>Träningssvit<b>${days} ${days===1?'dag':'dagar'}</b></span></button>
+    <button id="h-acct">${svgIcon('person')}<span>Chess.com<b>${mine.length?esc(mine.join(', ')):'Välj konto'}</b></span></button>
+  </div>`;
 }
-
 function coachSub() {
   const c = store.get('coach_prefs', null);
   return c && c.elo ? `Senast: nivå ${c.elo}${c.tc && c.tc !== 'none' ? ', ' + c.tc.replace('+', ' + ') : ''}` : 'Ett parti mot coachen på din nivå';
@@ -407,17 +421,21 @@ function trainHubHtml() {
   const nextUp = trainer ? trainer.nextGoal() : null;
   const streak = streakDays(st);
   const due = trainer ? trainer.dueMistakes().length : null;
-  let html = `<button class="hero big" id="h-plan"><span class="hi">${svgIcon('play')}</span><div><b>${nextUp ? 'Fortsätt träna' : 'Dagens pass'}</b>`
-    + `<span>${esc(nextUp ? `Nästa: ${nextUp}` : 'Ett pass på ungefär 30 minuter, anpassat efter dina partier')}</span></div>${svgIcon('chev', 'chev')}</button>`;
-  html += `<div class="stats3"><div class="stat"><b>${Math.round(st.puzzle_rating || 600)}</b><span>Pusselrating</span></div>`
-    + `<div class="stat"><b>${streak}</b><span>${streak === 1 ? 'dag i rad' : 'dagar i rad'}</span></div>`
-    + `<div class="stat"><b>${due ?? '–'}</b><span>misstag att repetera</span></div></div>`;
+  let html = `<div class="vista practice"><div class="kicker">${svgIcon('target')}Träning</div>
+    <h2>${nextUp ? 'Fortsätt träna' : 'Dagens pass'}</h2>
+    <p>${esc(nextUp ? 'Nästa övning · '+nextUp : 'Öva i cirka 30 minuter med uppgifter anpassade efter dina partier.')}</p>
+    <div class="actions"><button id="h-plan">${svgIcon('play')}${nextUp ? 'Fortsätt' : 'Starta pass'}</button></div></div>
+    <div class="progressrow trainingStats">
+      <button data-m="tactics">${svgIcon('trophy')}<span>Pusselrating<b>${Math.round(st.puzzle_rating || 600)}</b></span></button>
+      <button data-m="stats">${svgIcon('fire')}<span>Träningssvit<b>${streak} ${streak === 1 ? 'dag' : 'dagar'}</b></span></button>
+      <button data-m="mistakes">${svgIcon('repeat')}<span>Att repetera<b>${due ?? '–'} misstag</b></span></button>
+    </div>`;
   let delay = 0;
   for (const [title, items] of TRAIN_GROUPS) {
     html += `<h2>${esc(title)}</h2><div class="tiles">`;
     for (const [k, ic, color, name, sub] of items) {
       const badgeTxt = k === 'mistakes' && due ? `<span class="due">${due} idag</span>` : '';
-      html += `<button class="tile" data-m="${k}" style="animation-delay:${delay += 25}ms"><span class="ti" style="background:${color}">${svgIcon(ic)}</span><b>${name}</b><span>${sub}</span>${badgeTxt}</button>`;
+      html += `<button class="tile" data-m="${k}" style="animation-delay:${delay += 25}ms"><span class="ti" style="--tone:${color}">${svgIcon(ic)}</span><b>${name}</b><span>${sub}</span>${badgeTxt}</button>`;
     }
     html += '</div>';
   }
@@ -503,7 +521,7 @@ function render(anim) {
   $('app').classList.toggle('v-review', S.tab === 'review');
   if (S.tab !== 'coach') $('app').classList.remove('players');
   if (S.tab !== 'review' || S.retry || S.variation) $('app').classList.remove('explaining');
-  if (S.tab === 'home') return renderHome();
+  if (S.tab === 'home') { $('app').classList.remove('noboard'); return renderHome(); }
   if (S.tab !== 'review') return act() ? (drawTrain(anim), trainPanel()) : null;
   header('Partigranskning', { right: [{ icon: 'flip', label: 'Vänd brädet', fn: () => { S.flipped = !S.flipped; placeSquares(); render(); } },
     { icon: 'search', label: 'Hämta parti', fn: openFetch }] });
@@ -609,6 +627,29 @@ function sectionsHtml(sections) {
   }).join('');
 }
 
+// Återanvänd samma drag och klassificeringar i datorvyn som på mobilen.
+function moveLedger(panel, boards, pick) {
+  const moves = [...$('strip').querySelectorAll('.mv[data-ply]')];
+  let rows = '';
+  for (const move of moves) {
+    const k = Number(move.dataset.ply), b = boards[k-1];
+    if (!rows || b.turn) rows += `<span>${b.fullmoveNumber}.</span>${b.turn ? '' : '<span></span>'}`;
+    const copy = move.cloneNode(true);
+    copy.querySelector('.n')?.remove();
+    rows += `<button data-jump="${k}" class="${move.className}" aria-current="${move.classList.contains('cur')}">${copy.innerHTML}</button>`;
+  }
+  panel.insertAdjacentHTML('beforeend', `<section class="ledger"><h3>${svgIcon('list')}Draglista</h3>
+    ${rows ? '<div class="turns"><span></span><span>Vit</span><span>Svart</span>'+rows+'</div>' : '<p>Här visas dragen när partiet börjar.</p>'}</section>`);
+  const turns = panel.querySelector('.turns');
+  if (!turns) return;
+  turns.onclick = event => {
+    const button = event.target.closest('[data-jump]');
+    if (button) pick(Number(button.dataset.jump));
+  };
+  const cur = turns.querySelector('.cur');
+  if (cur) turns.scrollTop = cur.offsetTop - turns.clientHeight/2 + 20;
+}
+
 function renderReview() {
   const p = S.ply, i = p - 1;
   setStrip(stripHtml(), k => go(k));
@@ -618,7 +659,7 @@ function renderReview() {
   if (S.notice) {
     setCoach(bubbleHtml(`${icon('best', 'cbadge')}<span class="t">${esc(S.notice[0])}</span>`, esc(S.notice[1]), null, 'good'));
   } else if (!info) {
-    setCoach(bubbleHtml('Partiet börjar', 'Tryck Nästa eller svep på brädet för att stega. Nästa misstag spelar fram partiet till ditt nästa misstag.'));
+    setCoach(bubbleHtml('Partiet börjar', 'Stega med Nästa eller svep på brädet. Välj Nästa fel för att hoppa till ett misstag.'));
   } else if (S.star && best) {
     const b = S.game.boards[i];
     const txt = esc(describeMove(b, best));
@@ -646,7 +687,11 @@ function renderReview() {
     if (S.step === 'best' && d.best_pv.length > 1) panel += `<div class="actions"><button class="btn go" id="a-line" data-line="best">${svgIcon('play')}Spela upp det bättre draget</button></div>`;
     panel += '</div></div>';
   }
-  panel += summaryHtml();
+  if (!S.explainOpen) panel += `<section class="overview">
+    <h3>${svgIcon('chart')}Partiöversikt<button id="details">Detaljer</button></h3>
+    ${summaryHtml()}<div class="trend"><div>Värdering <b>${evalText(info ? info.cp_after : S.plies[0].cp_before)}</b></div>
+    ${graphSvg().replace('id="graph"', 'id="trendgraph"').replace('</svg>', '<line x1="'+(400*p/n())+'" x2="'+(400*p/n())+'" y1="0" y2="96" stroke="#1b9476" stroke-width="3"/></svg>')}
+    <input id="scrub" style="--p:${100*p/n()}%" aria-label="Gå till drag" type="range" min="0" max="${n()}" value="${p}"></div></section>`;
   const el = $('panel');
   $('app').classList.toggle('explaining', !!(info && S.explainOpen) && !WIDE.matches);
   el.innerHTML = panel;
@@ -654,6 +699,12 @@ function renderReview() {
   if (line) line.onclick = () => playLine(line.dataset.line);
   el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => { S.step = b.dataset.step; S.star = false; render(); }; });
   bindSummary(el);
+  if (!S.explainOpen) {
+    $('details').onclick = openSummary;
+    $('scrub').onchange = e => { go(+e.target.value,false); $('scrub')?.focus({preventScroll:true}); };
+    $('trendgraph').onclick = e => { const r=e.currentTarget.getBoundingClientRect(); go(Math.round(n()*(e.clientX-r.left)/r.width),false); };
+    moveLedger(el,S.game.boards,k=>go(k,false));
+  }
 
   const canRetry = info && isMine(i) && BAD.includes(info.cls) && info.best;
   const items = [
@@ -1117,15 +1168,16 @@ function openFetch() {
   const names = store.get('lookup', null) || activeAccounts().join(', ');
   const chips = knownAccounts().map(n => `<button class="chip" data-n="${esc(n)}">${esc(n)}</button>`).join('');
   sheet('Hämta parti', `
-    <p class="hint">Vems partier vill du se? Ditt eget konto eller någon annans. Flera går bra, med komma emellan.</p>
+    <div class="importArt"><h3>${svgIcon('review')}Partigranskning</h3><b>Välj ett parti</b></div>
+    <h3 class="sourceLabel">Chess.com</h3><p class="hint">Ange ett eller flera användarnamn, separerade med komma.</p>
     <div class="row"><input class="field" id="f-names" value="${esc(names)}" placeholder="användarnamn på chess.com" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button class="btn go" id="f-go">Hämta</button></div>
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <button class="link" id="f-accts">Vilka konton är dina? Träningen anpassas efter dem ›</button>
     <div id="f-err" class="err"></div><div class="games" id="f-list"></div>
-    <p class="hint" style="margin-top:18px">Eller klistra in partiets PGN (eller bara dragen):</p>
+    <p class="hint" style="margin-top:18px">Klistra in PGN eller bara dragen</p>
     <textarea class="field" id="f-pgn" placeholder="1. e4 e5 2. Nf3 …"></textarea>
-    <div class="row"><button class="btn wide" id="f-paste">Analysera inklistrat parti</button></div>`);
+    <div class="row"><button class="btn wide" id="f-paste">Analysera parti</button></div>`);
   const list = $('f-list'), err = $('f-err');
   const load = async () => {
     const ns = parseNames($('f-names').value);
@@ -1222,7 +1274,7 @@ async function analyse(pgn, quiet = false, { ply = 0, me: meHint = null } = {}) 
   store.set('last', pgn);
   if (me !== null) { recordGame(game, plies, acc, me, S.sum); collectMistakes(game, plies, me); }
   placeSquares();
-  if (!quiet) { leaveTab(); S.tab = 'review'; }
+  if (!quiet) { leaveTab(); setTabbar(null); S.tab = 'review'; }
   render();
   if (!quiet) $('scroll').scrollTop = 0;
 }
@@ -1291,7 +1343,7 @@ function drawTrain(anim) {
 function trainPanel(keepScroll) {
   const a = act();
   const title = S.tab === 'coach' ? 'Spela med coach' : TRAIN_NAMES[a.mode] || 'Träning';
-  header(title);
+  header(title, { right: [{ icon: 'gear', label: 'Inställningar', fn: openSettings }] });
   const strip = a.stripHtml ? a.stripHtml() : '';
   const players = a.playersHtml ? a.playersHtml() : null;
   $('app').classList.toggle('players', !!players);
@@ -1307,6 +1359,11 @@ function trainPanel(keepScroll) {
   const panel = $('panel'), sc = $('scroll');
   const top = sc.scrollTop;
   panel.innerHTML = a.panelHtml();
+  if (players) {
+    panel.insertAdjacentHTML('afterbegin',`<div class="matchHead"><h3>${svgIcon('knight')}Coach ${a.cg.elo}</h3>
+      <p>${a.cg.over ? 'Partiet är slut' : a.viewK != null ? 'Tidigare ställning' : a.board.turn === a.userColor ? 'Ditt drag' : 'Coachens drag'}</p></div>`);
+    moveLedger(panel, a.cg.history, k=>a.onStripPick(k));
+  }
   fitBoard();
   const custom = a.barHtml ? a.barHtml() : null;
   if (custom !== null) $('bar').innerHTML = custom;
@@ -1607,6 +1664,50 @@ setTimeout(() => $('splash').remove(), 300);
 const last = store.get('last', null);
 openShared().then(ok => { if (!ok && last && !S.game) analyse(last, true); });
 addEventListener('hashchange', openShared);
-if ('serviceWorker' in navigator && window.isSecureContext && location.hostname !== 'localhost') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+// Sök vid start, återgång till appen och regelbundet medan den är öppen.
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  const sw = navigator.serviceWorker;
+  let checking = false, previous = sw.controller, pending = false, lastCheck = 0;
+  function refreshAtHome() {
+    if (!pending || document.hidden || S.tab !== 'home' || S.hub === 'train' ||
+        !$('sheet').hidden || !$('busy').hidden || (coach?.cg && !coach.cg.over)) return;
+    pending = false;
+    location.reload();
+  }
+  sw.addEventListener('controllerchange', () => {
+    if (previous && previous !== sw.controller && sw.controller) pending = true;
+    previous = sw.controller;
+    refreshAtHome();
+  });
+  async function checkRelease() {
+    refreshAtHome();
+    if (checking || document.hidden || !navigator.onLine || Date.now()-lastCheck < 15000) return;
+    checking = true;
+    lastCheck = Date.now();
+    try {
+      const current = await sw.getRegistration('./');
+      let stamp = '';
+      try {
+        const res = await fetch('release.txt', {cache:'no-store'});
+        if (!res.ok) throw new Error('release');
+        const text = (await res.text()).trim();
+        if (/^\d{10,13}$/.test(text)) stamp = text;
+        else if (!text.includes('site.time')) throw new Error('release');
+      } catch {
+        if (current) { await current.update(); return; }
+      }
+      const url = new URL('sw.js', location.href);
+      if (stamp) url.searchParams.set('build', stamp);
+      const active = current?.active?.scriptURL;
+      if (active && Number(new URL(active).searchParams.get('build')) > Number(stamp)) return;
+      if (active === url.href) await current.update();
+      else await sw.register(url.href, {scope:'./', updateViaCache:'none'});
+    } catch { lastCheck = 0; } finally { checking = false; }
+  }
+  document.addEventListener('visibilitychange', checkRelease);
+  window.addEventListener('online', checkRelease);
+  window.addEventListener('pageshow', checkRelease);
+  setInterval(checkRelease, 5*60*1000);
+  setInterval(refreshAtHome, 2000);
+  checkRelease();
 }

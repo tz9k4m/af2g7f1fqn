@@ -89,7 +89,7 @@ export class Coach extends Trainer {
     this.viewK = null;
     this.host.overlay(null);
     this.host.notice(null);
-    this.setBubble('Spela med coach', 'Välj nivå och färg. Allt du väljer sparas, så nästa parti startar med ett tryck.');
+    this.setBubble('Ditt träningsparti', 'Välj nivå, färg och hur mycket hjälp du vill ha under partiet.');
     this.setActions([['Spela', () => this.coachNew(), 'primary']]);
   }
 
