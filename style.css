@@ -1277,3 +1277,15 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
  .v-review .side-comment .head{font-size:16px}
  .v-review .side-comment .txt{font-size:15px;line-height:1.35}
 }
+
+/* Håll reglagen nedanför iOS övertoning även när appen startas från hemskärmen. */
+@supports (-webkit-touch-callout: none) {
+ @media (display-mode: standalone) and (orientation: portrait) and (max-width: 600px) {
+  #app { --safe-t: calc(env(safe-area-inset-top, 0px) + 44px); }
+  #app > .top { background:var(--bg); -webkit-backdrop-filter:none; backdrop-filter:none; filter:none; }
+  #app.phone-review .stage .stripwrap { margin-block:4px; }
+  #app.phone-review .stage .coachbox { height:clamp(94px,14dvh,132px); }
+  #app.phone-review .coachbox .bubble:only-child { padding-block:8px; }
+  #app.phone-review .coachbox .bubble .txt { margin-top:3px; }
+ }
+}
