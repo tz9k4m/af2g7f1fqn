@@ -1308,7 +1308,7 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
 /* Samma nederkant och tryckyta för huvudmenyn och alla åtgärdsrader. */
 @media (max-width:860px) and (orientation:portrait), (max-width:599px) {
  #app > :is(#tabbar,#bar) {
-  padding-block:5px clamp(6px,var(--safe-b),18px);
+  padding-block:5px clamp(4px,var(--safe-b),10px);
   align-items:center;
  }
  #app > :is(#tabbar,#bar) > button {

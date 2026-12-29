@@ -1,13 +1,13 @@
 // Sparar appens filer så att den startar och fungerar utan internet. chess.com hämtas alltid från nätet.
 // Varje GitHub Pages-bygge har en egen cache. Reservnumret används på statiska värdar.
-const build = new URL(self.location.href).searchParams.get('build') || '46';
+const build = new URL(self.location.href).searchParams.get('build') || '47';
 const prefix = 'schackreview-' + new URL(self.registration.scope).pathname + '-';
 const VERSION = prefix + build;
 const SETS = ['cburnett', 'merida', 'chessnut', 'rhosgfx'];
 const PIECES = SETS.flatMap(s => ['K', 'Q', 'R', 'B', 'N', 'P'].flatMap(p => [`pieces/sets/${s}/w${p}.svg`, `pieces/sets/${s}/b${p}.svg`]));
 const SOUNDS = ['sfx', 'piano', 'nes', 'futuristic'].flatMap(p => ['Move', 'Capture', 'Check', 'GenericNotify', 'LowTime'].map(f => `sounds/lichess/${p}/${f}.mp3`));
 const FILES = ['./', 'index.html', 'style.css','landscape.webp','king.webp','rook.webp', 'manifest.json',
-  ...['app', 'icons', 'pc', 'chess', 'engine', 'analysis', 'coach', 'game', 'sf', 'store', 'stats', 'train', 'coach_play', 'coach_lines',
+  ...['app', 'jade', 'icons', 'pc', 'chess', 'engine', 'analysis', 'coach', 'game', 'sf', 'store', 'stats', 'train', 'coach_play', 'coach_lines',
     'coach_strength', 'badges', 'marks', 'prefs', 'sound'].map(f => `js/${f}.js`),
   'js/stockfish-18-lite-single.js', 'js/stockfish-18-lite-single.wasm',
   'data/book.json', 'data/training.json', 'data/puzzles.json', 'data/themes.json', 'data/coach_calibration.json',
