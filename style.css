@@ -119,11 +119,22 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.01em; }
 
 /* ---------- Klassificeringsmärken (samma utseende överallt; symbolerna i js/badges.js) ---------- */
 .badge, .lb, .cbadge {
-  --bdg-ring: 1.5px;
-  position: relative; display: inline-grid; place-items: center; flex: none; border-radius: 50%; color: #fff;
-  background-image: radial-gradient(120% 90% at 32% 22%, rgba(255,255,255,.34), rgba(255,255,255,0) 55%), linear-gradient(180deg, rgba(255,255,255,.06), rgba(0,0,0,.16));
-  box-shadow: 0 0 0 var(--bdg-ring) rgba(255,255,255,.92), 0 1px 3px rgba(0,0,0,.38);
+  position:relative;display:inline-grid;place-items:center;flex:none;border-radius:32%;
+  color:var(--ink,#fff);
+  box-shadow:inset 0 1px 0 #ffffff45,inset 0 -1px 0 #0002;
 }
+:is(.badge,.lb,.cbadge).c-brilliant { --gem:#59e8e1;--ink:#053b43 }
+:is(.badge,.lb,.cbadge).c-great { --gem:#70bdff;--ink:#092d58 }
+:is(.badge,.lb,.cbadge).c-best { --gem:#ffdb75;--ink:#513000 }
+:is(.badge,.lb,.cbadge).c-excellent { --gem:#58e5a5;--ink:#063d2c }
+:is(.badge,.lb,.cbadge):is(.c-good,.c-correct) { --gem:#afe78d;--ink:#1d441e }
+:is(.badge,.lb,.cbadge).c-book { --gem:#edd0ab;--ink:#56391e }
+:is(.badge,.lb,.cbadge).c-inaccuracy { --gem:#ffe478;--ink:#543700 }
+:is(.badge,.lb,.cbadge).c-mistake { --gem:#ffad5c;--ink:#512407 }
+:is(.badge,.lb,.cbadge).c-miss { --gem:#ff907e;--ink:#591818 }
+:is(.badge,.lb,.cbadge):is(.c-blunder,.c-wrong,.c-resign) { --gem:#c92845 }
+:is(.badge,.lb,.cbadge).c-forced { --gem:#d4ddea;--ink:#273344 }
+:is(.badge,.lb,.cbadge).c-winner { --gem:#ffdb75;--ink:#513000 }
 .lb { width: 20px; height: 20px; } .cbadge { width: 24px; height: 24px; }
 .bdg-svg { display: block; width: 74%; height: 74%; overflow: visible; filter: drop-shadow(0 .5px .5px rgba(0,0,0,.25)); }
 .bdg-txt { font: 800 10px/1 var(--font); }
@@ -131,6 +142,7 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.01em; }
 .c-good { background-color: var(--c-good); } .c-book { background-color: var(--c-book); } .c-inaccuracy { background-color: var(--c-inaccuracy); }
 .c-mistake { background-color: var(--c-mistake); } .c-miss { background-color: var(--c-miss); } .c-blunder, .c-wrong, .c-resign { background-color: var(--c-blunder); }
 .c-forced { background-color: var(--c-forced); }
+.badge,.lb,.cbadge { background-color:var(--gem,#57656d); }
 
 /* ---------- Brädet ---------- */
 .board { position: relative; width: 100%; aspect-ratio: 1; touch-action: none; flex: none; margin: 0 auto; border-radius: 6px; container-type: inline-size;
@@ -566,10 +578,10 @@ input[type="range"]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bo
 .strip .mv .fg { height: 18px; width: 18px; vertical-align: middle; margin: -2px 1px 0 0; }
 
 /* Märken: symbolen ligger absolut i mitten av cirkeln (robust i Safari, oberoende av display på behållaren). */
-.badge .bdg-svg, .lb .bdg-svg, .cbadge .bdg-svg { position: absolute; left: 13%; top: 13%; width: 74%; height: 74%; }
+.badge .bdg-svg, .lb .bdg-svg, .cbadge .bdg-svg { position: absolute; left: 3%; top: 3%; width: 94%; height: 94%; filter:none; }
 /* Märket på brädet ligger i en osynlig ruta lika stor som schackrutan, i dess övre högra hörn och helt innanför. */
 .board .bslot { position: absolute; width: 12.5%; height: 12.5%; pointer-events: none; z-index: 6; }
-.board .bslot .badge { position: absolute; right: 7%; top: 7%; left: auto; width: 38%; height: 38%; }
+.board .bslot .badge { position: absolute; right: -8%; top: -8%; left: auto; width: 43%; height: 43%; box-shadow:0 0 0 1.4px #fff,0 2px 4px #0006; }
 
 /* Sammanfattningsraden i granskningen: alltid hel, namnen får plats (två rader om det behövs). */
 .sumbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 52px;
@@ -1318,3 +1330,10 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
  #app > #bar > .abtn .icw { height:23px; }
  #app > #bar > .abtn .lbl { line-height:1.1; }
 }
+
+.v-review .bubble .head .cbadge { width:26px;height:26px }
+.v-review .strip .mv .lb,.mobile-turns .lb { width:19px;height:19px }
+@media(prefers-reduced-motion:reduce){.board .badge{animation:none}}
+.board .bslot.at-top .badge{top:5%}
+.board .bslot.at-right .badge{right:5%}
+.sumsheet .srow .c{color:var(--fg);font-variant-numeric:tabular-nums}
