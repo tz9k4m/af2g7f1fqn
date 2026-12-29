@@ -1,6 +1,7 @@
 // Inställningar som gäller hela appen: brädtema, pjäser, ljud, koordinater, färgtema och uppspelningstempo.
 // Sparas i localStorage via store.js. Brädbilderna är räknade med datorversionens board_textures.py (egna
 // brusmönster, inga lånade bilder) och ligger i boards/.
+import { jade } from './jade.js';
 import { store } from './store.js';
 import * as sound from './sound.js';
 
@@ -14,6 +15,7 @@ export const THEMES = [
 ];
 // Pjäsuppsättningar från Lichess (licenser i pieces/LICENSES och README.md).
 export const PIECE_SETS = [
+  { key: 'jade', name: 'Jade', by: 'Schackreview', lic: 'Original' },
   { key: 'cburnett', name: 'Cburnett', by: 'Colin M.L. Burnett', lic: 'GPLv2+' },
   { key: 'merida', name: 'Merida', by: 'Armando H. Marroquin', lic: 'GPLv2+' },
   { key: 'chessnut', name: 'Chessnut', by: 'Alexis Luengas', lic: 'Apache 2.0' },
@@ -21,8 +23,14 @@ export const PIECE_SETS = [
 ];
 export const SPEEDS = { fast: 300, normal: 430, slow: 620 }; // ms per drag när Nästa misstag spelar fram partiet
 
-const DEFAULTS = { theme: 'mint', pieces: 'cburnett', sound: true, volume: 0.8, pack: 'builtin', coords: true, scheme: 'dark', replay: 'normal' };
+const DEFAULTS = { theme: 'mint', pieces: 'jade', sound: true, volume: 0.8, pack: 'builtin', coords: true, scheme: 'dark', replay: 'normal' };
 let P = { ...DEFAULTS, ...store.get('prefs', {}) };
+// Tidigare standard sparades även vid t.ex. volymändring. Behåll valda alternativa teman.
+if (!P.jadeIntroduced) {
+  if (P.pieces === 'cburnett') P.pieces = 'jade';
+  P.jadeIntroduced = true;
+  store.set('prefs', P);
+}
 const listeners = [];
 
 export const prefs = () => P;
@@ -38,8 +46,8 @@ export function setPref(k, v) {
 
 const TYPE = ['', 'P', 'N', 'B', 'R', 'Q', 'K'];
 // Bild för en pjäs: type 1–6 (bonde … kung), color true = vit.
-export const pieceUrl = (type, color, set = P.pieces) => `pieces/sets/${set}/${color ? 'w' : 'b'}${TYPE[type]}.svg`;
-export const pieceCode = (code, set = P.pieces) => `pieces/sets/${set}/${code}.svg`; // 'wK', 'bN' …
+export const pieceUrl = (type, color, set = P.pieces) => pieceCode((color ? 'w' : 'b') + TYPE[type], set);
+export const pieceCode = (code, set = P.pieces) => set === 'jade' ? jade[code] : `pieces/sets/${set}/${code}.svg`; // 'wK', 'bN' …
 
 const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t)
   .toString(16).padStart(2, '0')).join('');

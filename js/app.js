@@ -175,6 +175,7 @@ function draw(board, opts = {}) {
     el = document.createElement('div');
     el.className = 'pc' + (s === animTo || !old.size ? '' : ' enter');
     el.dataset.p = img;
+    el.dataset.type = sq[s].type;
     el.dataset.c = sq[s].color ? 'w' : 'b';
     el.innerHTML = `<img src="${img}" alt="" draggable="false">`;
     pieceLayer.appendChild(el);
@@ -209,8 +210,7 @@ function draw(board, opts = {}) {
 // Pjäsuppsättningen byttes: alla pjäsbilder byts direkt (de är redan laddade).
 function refreshPieces() {
   for (const el of pieceLayer.children) {
-    const code = el.dataset.c + el.dataset.p.split('/').pop().slice(1, 2);
-    el.dataset.p = pieceCode(code);
+    el.dataset.p = pieceUrl(+el.dataset.type, el.dataset.c === 'w');
     el.querySelector('img').src = el.dataset.p;
   }
 }
@@ -539,7 +539,7 @@ function openSettings(section = null) {
 function licensesHtml() {
   return `<p>Schackreview är en privat hobbyapp. Allt räknas i webbläsaren och inga uppgifter skickas någonstans utom till chess.com när du hämtar partier.</p>
     <p><b>Stockfish 18</b> (stockfish.js av Nathan Rugg), GPL-3.0. <b>chess.js</b> 1.4, BSD-2-Clause.</p>
-    <p><b>Pjäser</b> från Lichess: Cburnett (Colin M.L. Burnett) och Merida (Armando H. Marroquin), GPLv2+; Chessnut (Alexis Luengas), Apache 2.0; Rhosgfx (RhosGFX), CC0.</p>
+    <p><b>Pjäser</b> Jade är skapad för Schackreview. Från Lichess: Cburnett (Colin M.L. Burnett) och Merida (Armando H. Marroquin), GPLv2+; Chessnut (Alexis Luengas), Apache 2.0; Rhosgfx (RhosGFX), CC0.</p>
     <p><b>Ljud:</b> appens egna räknas fram i appen. Lichess-paketen SFX, Piano, NES och Futuristic är gjorda av Enigmahack, AGPLv3+.</p>
     <p><b>Pussel och öppningsnamn:</b> Lichess databas (CC0). <b>Brädteman:</b> egna, räknade med brus.</p>
     <p>Licenstexterna finns i appens mapp (README.md, pieces/LICENSES, sounds/lichess, js/*-LICENSE/COPYING).</p>`;

@@ -1,6 +1,5 @@
-// Dragljud med Web Audio. Appens egna ljud räknas fram här i webbläsaren (samma recept som datorversionens
-// sounds.py: en mjuk, rund duns i bas/mellanregistret med en kort överton, en dämpad knäpp och ett lågpassfilter),
-// så att det inte finns några ljudfiler eller licenser att hålla reda på. Lichess-paketen (Enigmahack, AGPLv3+)
+// Dragljud med Web Audio. Korta träanslag skapas lokalt och fungerar offline.
+// Lichess-paketen (Enigmahack, AGPLv3+)
 // ligger som mp3-filer i sounds/lichess/ och finns i service workerns cache, så de fungerar utan nät.
 //
 // iOS och Android spelar inget ljud förrän sidan fått en användarinteraktion. unlock() körs därför på första
@@ -10,7 +9,7 @@ const RATE = 44100;
 export const KINDS = ['game-start', 'game-end', 'move-self', 'move-opponent', 'capture', 'castle', 'move-check', 'promote',
   'illegal', 'notify', 'tenseconds', 'mate'];
 export const PACKS = [
-  { key: 'builtin', name: 'Appens egna', desc: 'Mjuka, runda pop-ljud som räknas fram i appen.' },
+  { key: 'builtin', name: 'Klassiskt trä', desc: 'Korta, torra anslag på ett träbräde.' },
   { key: 'sfx', name: 'Lichess: SFX', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
   { key: 'piano', name: 'Lichess: Piano', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
   { key: 'nes', name: 'Lichess: NES', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
@@ -46,6 +45,21 @@ function pop(out, start, gain, f0, f1, decay, seed, body = 1, click = 0.18) {
     out[i] += gain * env * v;
   }
 }
+// Dämpade resonanser i brädet och ett kort kontaktljud från pjäsens fot.
+function knock(out, start, gain, pitch, seed) {
+  const rand = rng(seed);
+  const modes = [[290,.024,.38],[492,.018,.45],[837,.011,.32],[1365,.008,.28],[2410,.005,.23],[3640,.003,.16]];
+  for (const [freq, decay, level] of modes) {
+    const w = 2 * Math.PI * freq * pitch / RATE;
+    const phase = rand() * 2.2;
+    const damp = Math.exp(-1 / (RATE * decay));
+    let amp = gain * level;
+    for (let i=start; i<out.length && amp>.0003; i++, amp*=damp)
+      out[i] += amp * Math.sin(w * (i-start) + phase);
+  }
+  for (let i=start; i<Math.min(out.length,start+1200); i++)
+    out[i] += gain * (rand()-.5) * 1.15 * Math.exp(-(i-start)/145);
+}
 function tone(out, start, gain, freq, length, seed = 0) {
   let ph = rng(seed)() * 6.28;
   const end = Math.min(out.length, start + Math.floor(RATE * length));
@@ -63,13 +77,13 @@ const LEVEL = { 'game-start': 0.6, 'game-end': 0.7, 'move-self': 0.62, 'move-opp
 function render(kind) {
   const n = Math.floor(RATE * (LENGTH[kind] || 0.15)), x = new Float32Array(n), d3 = Math.floor(RATE * 0.03), at = s => Math.floor(RATE * s);
   switch (kind) {
-    case 'move-self': pop(x, 0, 1, 330, 210, 0.032, 1); break;
-    case 'move-opponent': pop(x, 0, 1, 300, 192, 0.034, 12, 1, 0.15); break;
-    case 'capture': pop(x, 0, 1.15, 290, 165, 0.04, 2, 1, 0.26); pop(x, at(0.018), 0.45, 240, 150, 0.028, 3, 1, 0.1); break;
-    case 'castle': pop(x, 0, 0.9, 330, 215, 0.03, 4); pop(x, at(0.085), 0.8, 300, 200, 0.03, 5); break;
-    case 'move-check': pop(x, 0, 1, 330, 210, 0.032, 6); tone(x, d3, 0.32, 392, 0.22, 6); break;
-    case 'mate': pop(x, 0, 1.15, 290, 170, 0.04, 21, 1, 0.22); tone(x, d3, 0.3, 392, 0.3, 21); tone(x, at(0.12), 0.26, 262, 0.34, 22); break;
-    case 'promote': pop(x, 0, 1, 330, 210, 0.032, 10); tone(x, at(0.04), 0.24, 392, 0.16, 10); tone(x, at(0.13), 0.24, 523, 0.2, 11); break;
+    case 'move-self': knock(x,0,1,1,1); break;
+    case 'move-opponent': knock(x,0,1,.96,2); break;
+    case 'capture': knock(x,0,.62,1.42,3); knock(x,at(.033),1,.88,4); break;
+    case 'castle': knock(x,0,1,.95,5); knock(x,at(.092),.87,1.1,6); break;
+    case 'move-check': knock(x,0,1,1.08,7); knock(x,at(.057),.47,1.65,8); break;
+    case 'mate': knock(x,0,.68,1.14,9); knock(x,at(.087),1,.76,10); break;
+    case 'promote': knock(x,0,.65,.9,11); knock(x,at(.066),1,1.24,12); break;
     case 'game-start': pop(x, 0, 0.7, 300, 200, 0.03, 14); pop(x, at(0.11), 0.75, 330, 215, 0.03, 15);
       tone(x, at(0.05), 0.2, 262, 0.18, 14); tone(x, at(0.16), 0.22, 392, 0.24, 15); break;
     case 'game-end': pop(x, 0, 1.15, 280, 160, 0.045, 7, 1, 0.24); tone(x, d3, 0.26, 262, 0.44, 7); tone(x, d3, 0.2, 330, 0.44, 8); tone(x, d3, 0.16, 392, 0.44, 9); break;
@@ -78,7 +92,8 @@ function render(kind) {
     default: [0, 0.12, 0.24].forEach((t, k) => pop(x, at(t), 0.9, 360, 250, 0.022, 20 + k, 1, 0.12)); // tenseconds
   }
   // Lågpass i två steg (rundar av allt vasst), normalisering och mjuka kanter så att inget knäpper.
-  const a = 1 - Math.exp(-2 * Math.PI * 1900 / RATE);
+  const cutoff = ['move-self','move-opponent','castle','capture','move-check','mate','promote'].includes(kind) ? 4600 : 1900;
+  const a = 1 - Math.exp(-2 * Math.PI * cutoff / RATE);
   for (let pass = 0; pass < 2; pass++) { let y = 0; for (let i = 0; i < n; i++) { y += a * (x[i] - y); x[i] = y; } }
   let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(x[i]));
   const level = LEVEL[kind] / (peak || 1), fade = Math.floor(RATE * 0.012);
@@ -122,7 +137,7 @@ let unlocked = false;
 // Körs på första trycket (och efter att appen legat i bakgrunden), så att iOS släpper fram ljudet.
 export function unlock() {
   if (!ensureCtx()) return;
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().catch(() => {});
   if (unlocked) return;
   unlocked = true;
   const b = ctx.createBuffer(1, 1, RATE), s = ctx.createBufferSource();
@@ -145,7 +160,7 @@ export const startLog = () => { log = []; return log; };
 export function play(kind, force = false) {
   if (log) log.push(kind);
   if ((!enabled && !force) || !ctx || volume <= 0) return;
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().catch(() => {});
   const buf = (packBufs[pack] || {})[kind] || builtin[kind] || builtin['move-self'];
   if (!buf) return;
   const src = ctx.createBufferSource();
