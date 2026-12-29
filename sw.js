@@ -12,7 +12,7 @@ const FILES = ['./', 'index.html', 'style.css','landscape.webp','king.webp','roo
   'js/stockfish-18-lite-single.js', 'js/stockfish-18-lite-single.wasm',
   'data/book.json', 'data/training.json', 'data/puzzles.json', 'data/themes.json', 'data/coach_calibration.json',
   'boards/mint.svg','boards/gra.png', 'boards/tra.jpg', 'boards/marmor.jpg', 'boards/skog.png', 'boards/natt.png',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', ...PIECES, ...SOUNDS];
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable.png', ...PIECES, ...SOUNDS];
 
 // Byt först när samtliga appfiler finns lokalt. En avbruten hämtning lämnar föregående version aktiv.
 self.addEventListener('install', event => {
