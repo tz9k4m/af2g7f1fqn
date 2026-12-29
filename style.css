@@ -1287,7 +1287,12 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
    height:min(100%,100dvh);
    padding-top:var(--header-size);
   }
-  #app.v-home { --header-size:calc(66px + var(--safe-t)); }
+  /* Låt startsidans flexlayout fylla skärmen även när iOS rapporterar en kortare dokumenthöjd. */
+  #app.v-home {
+   --header-size:calc(66px + var(--safe-t));
+   position:fixed;inset:0;height:auto;
+  }
+  #app.v-home .tabbar { padding-bottom:calc(4px + max(12px,var(--safe-b))); }
   #app > header.top:first-child {
    position:fixed;inset:0 0 auto;width:100%;margin:0;
    height:var(--header-size);padding-top:var(--safe-t);

@@ -1,6 +1,6 @@
 // Sparar appens filer så att den startar och fungerar utan internet. chess.com hämtas alltid från nätet.
 // Varje GitHub Pages-bygge har en egen cache. Reservnumret används på statiska värdar.
-const build = new URL(self.location.href).searchParams.get('build') || '44';
+const build = new URL(self.location.href).searchParams.get('build') || '45';
 const prefix = 'schackreview-' + new URL(self.registration.scope).pathname + '-';
 const VERSION = prefix + build;
 const SETS = ['cburnett', 'merida', 'chessnut', 'rhosgfx'];
