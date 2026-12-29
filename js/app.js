@@ -197,11 +197,11 @@ function draw(board, opts = {}) {
     keep.add(key);
     if (boardEl.querySelector(`.bslot[data-k="${key}"]`)) continue;
     const slot = document.createElement('div');
-    slot.className = 'bslot';
+    slot.className = 'bslot' + (x === 7 ? ' at-right' : '') + (y === 0 ? ' at-top' : '');
     slot.dataset.k = key;
     slot.style.left = x * 12.5 + '%';
     slot.style.top = y * 12.5 + '%';
-    slot.innerHTML = `<div class="badge c-${cls}">${glyph(CLASS_SYM[cls])}</div>`;
+    slot.innerHTML = icon(cls, 'badge');
     boardEl.appendChild(slot);
   }
   boardEl.querySelectorAll('.bslot').forEach(e => { if (!keep.has(e.dataset.k)) e.remove(); });
@@ -978,8 +978,8 @@ function openSummary() {
   t += `<div class="players"><span></span><span>${name(true)}</span><span></span><span>${name(false)}</span></div>`;
   t += `<div class="srow"><div>Precision</div><div class="c">${S.acc.true?.toFixed(1).replace('.',',') ?? '–'}</div><div></div><div class="c">${S.acc.false?.toFixed(1).replace('.',',') ?? '–'}</div></div><div class="sline"></div>`;
   for (const cls of ORDER) {
-    t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
-      + `<div class="c" style="color:${CLASS_COLOR[cls]}">${s.counts.false[cls] || 0}</div></div>`;
+    t += `<div class="srow"><div>${CLASS_SV[cls][1]}</div><div class="c">${s.counts.true[cls] || 0}</div><div class="m">${icon(cls)}</div>`
+      + `<div class="c">${s.counts.false[cls] || 0}</div></div>`;
   }
   t += '<div class="sline"></div>';
   t += `<div class="srow"><div>Partirating</div><div class="c">${s.ratings.true ?? '–'}</div><div></div><div class="c">${s.ratings.false ?? '–'}</div></div>`;

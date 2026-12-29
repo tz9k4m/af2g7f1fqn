@@ -4,7 +4,7 @@ import { badge } from './badges.js';
 import { CLASS_SV } from './coach.js';
 import { pieceCode } from './prefs.js';
 
-export const CLASS_SYM = { brilliant: '!!', great: '!', best: '★', excellent: '✓', good: '✓', book: '≡', inaccuracy: '?!', mistake: '?',
+export const CLASS_SYM = { brilliant: '!!', great: '!', best: '★', excellent: '✓✓', good: '✓', book: '≡', inaccuracy: '?!', mistake: '?',
   miss: '✕', blunder: '??', forced: '→', correct: '✓', wrong: '✕', winner: '♔', resign: '⚑' };
 export const CLASS_COLOR = { brilliant: '#26c2a3', great: '#5b8bb0', best: '#81b64c', excellent: '#81b64c', good: '#95b776', book: '#a88865',
   inaccuracy: '#f7c631', mistake: '#e58f2a', miss: '#ee6b55', blunder: '#ca3431', forced: '#97958f' };
