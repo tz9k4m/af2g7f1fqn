@@ -18,8 +18,6 @@
   --fg: #f3f2ef; --fg-2: #c9c7c2; --muted: #9a9892; --faint: #6f6d68;
   --accent: #81b64c; --accent-hi: #96c95f; --accent-lo: #5f8f34; --accent-ink: #fff; --accent-soft: rgba(129, 182, 76, .16);
   --danger: #e5533d; --warn: #f0b53c; --info: #5aa5e6; --bad-text: #ff8a73; --seg-on: #393733;
-  --c-brilliant: #26c2a3; --c-great: #5b8bb0; --c-best: #81b64c; --c-good: #95b776; --c-book: #a88865;
-  --c-inaccuracy: #f7c631; --c-mistake: #e58f2a; --c-miss: #ee6b55; --c-blunder: #ca3431; --c-forced: #97958f;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .35);
   --shadow-2: 0 4px 14px rgba(0, 0, 0, .35), 0 1px 3px rgba(0, 0, 0, .3);
   --shadow-3: 0 18px 50px rgba(0, 0, 0, .5), 0 4px 12px rgba(0, 0, 0, .35);
@@ -123,25 +121,23 @@ h1, h2, h3, h4 { font-family: var(--font-display); letter-spacing: -.01em; }
   color:var(--ink,#fff);
   box-shadow:inset 0 1px 0 #ffffff45,inset 0 -1px 0 #0002;
 }
-:is(.badge,.lb,.cbadge).c-brilliant { --gem:#59e8e1;--ink:#053b43 }
-:is(.badge,.lb,.cbadge).c-great { --gem:#70bdff;--ink:#092d58 }
-:is(.badge,.lb,.cbadge).c-best { --gem:#ffdb75;--ink:#513000 }
-:is(.badge,.lb,.cbadge).c-excellent { --gem:#58e5a5;--ink:#063d2c }
-:is(.badge,.lb,.cbadge):is(.c-good,.c-correct) { --gem:#afe78d;--ink:#1d441e }
-:is(.badge,.lb,.cbadge).c-book { --gem:#edd0ab;--ink:#56391e }
-:is(.badge,.lb,.cbadge).c-inaccuracy { --gem:#ffe478;--ink:#543700 }
-:is(.badge,.lb,.cbadge).c-mistake { --gem:#ffad5c;--ink:#512407 }
-:is(.badge,.lb,.cbadge).c-miss { --gem:#ff907e;--ink:#591818 }
-:is(.badge,.lb,.cbadge):is(.c-blunder,.c-wrong,.c-resign) { --gem:#c92845 }
-:is(.badge,.lb,.cbadge).c-forced { --gem:#d4ddea;--ink:#273344 }
-:is(.badge,.lb,.cbadge).c-winner { --gem:#ffdb75;--ink:#513000 }
+.c-brilliant,.bubble[data-grade="brilliant"] { --gem:var(--c-brilliant); }
+.c-great,.bubble[data-grade="great"] { --gem:var(--c-great); }
+.c-book,.bubble[data-grade="book"] { --gem:var(--c-book); }
+.c-best,.bubble[data-grade="best"] { --gem:var(--c-best); }
+.c-excellent,.bubble[data-grade="excellent"] { --gem:var(--c-excellent); }
+.c-good,.bubble[data-grade="good"] { --gem:var(--c-good); }
+.c-inaccuracy,.bubble[data-grade="inaccuracy"] { --gem:var(--c-inaccuracy); }
+.c-mistake,.bubble[data-grade="mistake"] { --gem:var(--c-mistake); }
+.c-miss,.bubble[data-grade="miss"] { --gem:var(--c-miss); }
+.c-blunder,.bubble[data-grade="blunder"] { --gem:var(--c-blunder); }
+.c-forced,.bubble[data-grade="forced"] { --gem:var(--c-forced); }
+.c-correct { --gem:#afe78d;--ink:#1d441e }
+.c-wrong,.c-resign { --gem:#c92845 }
+.c-winner { --gem:#ffdb75;--ink:#513000 }
 .lb { width: 20px; height: 20px; } .cbadge { width: 24px; height: 24px; }
 .bdg-svg { display: block; width: 74%; height: 74%; overflow: visible; filter: drop-shadow(0 .5px .5px rgba(0,0,0,.25)); }
 .bdg-txt { font: 800 10px/1 var(--font); }
-.c-brilliant { background-color: var(--c-brilliant); } .c-great { background-color: var(--c-great); } .c-best, .c-excellent, .c-correct, .c-winner { background-color: var(--c-best); }
-.c-good { background-color: var(--c-good); } .c-book { background-color: var(--c-book); } .c-inaccuracy { background-color: var(--c-inaccuracy); }
-.c-mistake { background-color: var(--c-mistake); } .c-miss { background-color: var(--c-miss); } .c-blunder, .c-wrong, .c-resign { background-color: var(--c-blunder); }
-.c-forced { background-color: var(--c-forced); }
 .badge,.lb,.cbadge { background-color:var(--gem,#57656d); }
 
 /* ---------- Brädet ---------- */
@@ -578,7 +574,7 @@ input[type="range"]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bo
 .strip .mv .fg { height: 18px; width: 18px; vertical-align: middle; margin: -2px 1px 0 0; }
 
 /* Märken: symbolen ligger absolut i mitten av cirkeln (robust i Safari, oberoende av display på behållaren). */
-.badge .bdg-svg, .lb .bdg-svg, .cbadge .bdg-svg { position: absolute; left: 3%; top: 3%; width: 94%; height: 94%; filter:none; }
+.badge .bdg-svg, .lb .bdg-svg, .cbadge .bdg-svg { position: absolute; left: 3%; top: 3%; width: 94%; height: 94%; filter:drop-shadow(0 .6px .6px #0004); }
 /* Märket på brädet ligger i en osynlig ruta lika stor som schackrutan, i dess övre högra hörn och helt innanför. */
 .board .bslot { position: absolute; width: 12.5%; height: 12.5%; pointer-events: none; z-index: 6; }
 .board .bslot .badge { position: absolute; right: -8%; top: -8%; left: auto; width: 43%; height: 43%; box-shadow:0 0 0 1.4px #fff,0 2px 4px #0006; }
@@ -1236,12 +1232,10 @@ main#panel > .sumbar { margin: 2px 12px 8px; width: calc(100% - 24px); }
 .phone-review .coachbox .avatar{display:none}
 .phone-review .coachbox .bubbles{margin:0;justify-content:flex-start}
 .phone-review .coachbox .bubble:only-child{
- --grade:var(--accent);flex:1;padding:12px 15px;border-radius:17px;
+ --grade:var(--gem,var(--accent));flex:1;padding:12px 15px;border-radius:17px;
  background:linear-gradient(110deg,color-mix(in srgb,var(--grade) 9%,transparent),transparent 90%),var(--surface);
  border:1px solid color-mix(in srgb,var(--grade) 25%,var(--line));box-shadow:none
 }
-.phone-review .coachbox .bubble:is([data-grade=blunder],[data-grade=miss]){--grade:var(--danger)}
-.phone-review .coachbox .bubble:is([data-grade=mistake],[data-grade=inaccuracy]){--grade:var(--warn)}
 .phone-review .move-by{font-size:12px;line-height:1.2;font-weight:700;letter-spacing:.07em;color:var(--fg-2);text-transform:uppercase;margin-bottom:6px}
 .phone-review .coachbox .bubble .head{font-size:19px;letter-spacing:-.35px;line-height:1.2}
 .phone-review .bubble .head .ev{padding:4px 8px;border-radius:8px;letter-spacing:0;font-size:14px}
