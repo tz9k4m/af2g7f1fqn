@@ -274,9 +274,12 @@ function fitBoard() {
     const css = getComputedStyle(app);
     const room = app.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - (matchMedia('(max-height:540px)').matches ? 332 : 428);
     size = Math.floor(Math.min(room, Math.max(134, app.clientHeight - head - stageOnly - 16 - parseFloat(getComputedStyle(app).paddingTop))));
-  } else if (app.classList.contains('explaining')) {
-    const textHeight = Math.max(184, Math.round(sc.clientHeight * .45));
-    size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(134, sc.clientHeight - stageOnly - textHeight)));
+  } else if (app.classList.contains('phone-review')) {
+    if (app.classList.contains('reading')) return;
+    const explaining = app.classList.contains('explaining');
+    const panelSpace = explaining ? Math.max(168, Math.round(sc.clientHeight * .42)) : $('panel').offsetHeight;
+    const width = Math.min(540, sc.clientWidth - 16);
+    size = Math.floor(Math.min(width, Math.max(138, sc.clientHeight - stageOnly - panelSpace - 2)));
   } else {
     const others = stageOnly + [...$('panel').querySelectorAll('.fit')].reduce((sum, el) => sum + outer(el), 0);
     size = Math.floor(Math.min(sc.clientWidth - 24, Math.max(220, sc.clientHeight - others - 4)));
@@ -561,6 +564,7 @@ function render(anim) {
   $('app').classList.toggle('v-home', S.tab === 'home');
   $('app').classList.toggle('v-review', S.tab === 'review');
   if (S.tab !== 'coach') $('app').classList.remove('players');
+  $('app').classList.toggle('phone-review', S.tab === 'review' && !!S.game && !S.retry && !S.variation && !WIDE.matches);
   const explaining = S.tab === 'review' && S.explainOpen && !S.retry && !S.variation && !WIDE.matches;
   if (!S.explainOpen || S.tab !== 'review') S.reading = false;
   $('app').classList.toggle('explaining', explaining);
@@ -751,6 +755,11 @@ function openMoveList() {
 
 function renderReview() {
   const p = S.ply, i = p - 1;
+  const phone = $('app').classList.contains('phone-review');
+  if (phone) {
+    $('h-title').innerHTML = 'Granskning <span class="position-count">' + p + ' / ' + n() + '</span>';
+    $('app').style.setProperty('--review-progress', 100 * p / n() + '%');
+  }
   setStrip(stripHtml(), k => go(k), true);
   let panel = '';
   const info = p > 0 ? S.plies[i] : null;
@@ -772,6 +781,14 @@ function renderReview() {
     const head = `${icon(info.cls, 'cbadge')}<span class="t">${figHtml(S.game.sans[i])} är ${what}</span>`;
     setCoach(bubbleHtml(head, esc(shortLine(b, mv, info, S.me)), info.cp_after));
   }
+  if (phone) {
+    const card = $('coachbox').querySelector('.bubble');
+    card.dataset.grade = S.star ? 'best' : info?.cls || 'start';
+    if (info && !S.notice && !S.star) {
+      const by = i % 2 ? 'Svart' : 'Vit';
+      card.querySelector('.head').insertAdjacentHTML('beforebegin', '<div class="move-by">' + by + ' · Drag ' + (Math.floor(i / 2) + 1) + '</div>');
+    }
+  }
   if (info && S.explainOpen) {
     const d = explained(i);
     const mover = S.me !== null && isMine(i) ? 'Ditt drag' : 'Draget';
@@ -784,7 +801,7 @@ function renderReview() {
       best: best ? d.sections.filter(s => s[2] === 'best') : []
     };
     if (!groups[S.step].length) S.step = 'move';
-    const steps = [['move',mover],['reply','Svaret'],['best','Bättre drag']].filter(([key]) => groups[key].length);
+    const steps = [['move',mover],['reply','Svaret'],['best','Bättre drag']].filter(([key]) => key === 'move' || groups[key].length);
     const tabs = steps.map(([key,label]) => `<button data-step="${key}" aria-pressed="${S.step === key}" class="${S.step === key ? 'on' : ''}">${label}</button>`).join('');
     panel += `<div class="pad"><div class="explain">
       ${steps.length > 1 ? `<div class="steps" role="group" aria-label="Visa förklaring">${tabs}</div>` : ''}
@@ -803,6 +820,12 @@ function renderReview() {
   if (!!el.querySelector('.explain') !== S.explainOpen) el.scrollTop = 0;
 
   el.innerHTML = panel;
+  if (!phone && !S.explainOpen) {
+    const comment = $('coachbox').querySelector('.bubble').cloneNode(true);
+    comment.classList.add('side-comment');
+    el.prepend(comment);
+    if (comment.offsetHeight) el.scrollTop = 0;
+  }
   const line = $('a-line');
   if (line) line.onclick = () => playLine(line.dataset.line);
   el.querySelectorAll('[data-step]').forEach(b => { b.onclick = () => {
@@ -815,7 +838,19 @@ function renderReview() {
   bindSummary(el);
   if (!S.explainOpen) {
     $('details').onclick = openSummary;
-    $('scrub').oninput = e => e.target.style.setProperty('--p', 100 * e.target.value / n() + '%');
+    $('scrub').oninput = e => {
+      const k = +e.target.value;
+      e.target.style.setProperty('--p', 100 * k / n() + '%');
+      if (!phone) return;
+      const marker = $('trendgraph').lastElementChild;
+      for (const attr of ['x1','x2']) marker.setAttribute(attr, 400 * k / n());
+      const preview = el.querySelector('.trend>div');
+      preview.textContent = k ? Math.ceil(k / 2) + (k % 2 ? '. ' : '… ') + S.game.sans[k-1] : 'Start';
+      preview.classList.add('seeking');
+    };
+    const finishSeek = () => el.querySelector('.trend>div')?.classList.remove('seeking');
+    $('scrub').onpointerup = finishSeek;
+    $('scrub').onpointercancel = finishSeek;
     $('scrub').onchange = e => { go(+e.target.value,false); $('scrub')?.focus({preventScroll:true}); };
     $('trendgraph').onclick = e => { const r=e.currentTarget.getBoundingClientRect(); go(Math.round(n()*(e.clientX-r.left)/r.width),false); };
     moveLedger(el,S.game.boards,k=>go(k,false));
@@ -843,6 +878,7 @@ function renderReview() {
   } else if (best && !S.replay) items.push({ label: 'Bästa', star: true, on: S.star, fn: toggleStar });
   items.push(p >= n() ? { label: 'Från början', primary: true, fn: () => go(0, false) } : { label: 'Nästa', primary: true, fn: () => go(S.ply + 1) });
   setBar(items);
+  if (phone && p < n()) $('bar').querySelector('.gbtn').insertAdjacentHTML('beforeend', svgIcon('next'));
   fitBoard(); // sammanfattningsraden (.fit) ska alltid synas hel: brädet anpassas efter den
 }
 
@@ -1894,7 +1930,7 @@ async function openTab(tab, mode = null) {
   if (tab !== 'home') setTabbar(null);
   $('scroll').scrollTop = 0;
   if (tab === 'review' || tab === 'home') return render();
-  $('app').classList.remove('v-home');
+  $('app').classList.remove('v-home', 'phone-review', 'v-review');
   if (!trainer) {
     header(tab === 'coach' ? 'Spela med coach' : 'Träning');
     layout({ board: false });
