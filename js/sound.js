@@ -9,7 +9,7 @@ const RATE = 44100;
 export const KINDS = ['game-start', 'game-end', 'move-self', 'move-opponent', 'capture', 'castle', 'move-check', 'promote',
   'illegal', 'notify', 'tenseconds', 'mate'];
 export const PACKS = [
-  { key: 'builtin', name: 'Klassiskt trä', desc: 'Korta, torra anslag på ett träbräde.' },
+  { key: 'builtin', name: 'Klassiskt trä', desc: 'Dova, korta klick med ett distinkt dubbelslag vid slag.' },
   { key: 'sfx', name: 'Lichess: SFX', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
   { key: 'piano', name: 'Lichess: Piano', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
   { key: 'nes', name: 'Lichess: NES', desc: 'Av Enigmahack, från Lichess (AGPLv3+).' },
@@ -45,20 +45,27 @@ function pop(out, start, gain, f0, f1, decay, seed, body = 1, click = 0.18) {
     out[i] += gain * env * v;
   }
 }
-// Dämpade resonanser i brädet och ett kort kontaktljud från pjäsens fot.
+// Pjäsens fot träffar brädet och sätter sig med en svag efterstöt.
+// Kort resonans i mellanregistret håller klicket hörbart i mobilhögtalare.
 function knock(out, start, gain, pitch, seed) {
   const rand = rng(seed);
-  const modes = [[290,.024,.38],[492,.018,.45],[837,.011,.32],[1365,.008,.28],[2410,.005,.23],[3640,.003,.16]];
+  const modes = [[218,.016,.54],[386,.013,.59],[542,.009,.29],
+    [914,.006,.22],[1620,.0036,.18],[2630,.002,.10]];
+  const end = Math.min(out.length, start + Math.round(.094 * RATE));
+  let grain = 0;
+  for (let i=start; i<end; i++) {
+    const t = (i-start)/RATE;
+    grain += .48 * (rand()*2 - 1 - grain);
+    out[i] += gain * grain * (.78*Math.exp(-t/.0028) + .16*Math.exp(-t/.010));
+  }
   for (const [freq, decay, level] of modes) {
     const w = 2 * Math.PI * freq * pitch / RATE;
-    const phase = rand() * 2.2;
+    const phase = rand() * .35;
     const damp = Math.exp(-1 / (RATE * decay));
     let amp = gain * level;
-    for (let i=start; i<out.length && amp>.0003; i++, amp*=damp)
+    for (let i=start; i<end && amp>.0002; i++, amp*=damp)
       out[i] += amp * Math.sin(w * (i-start) + phase);
   }
-  for (let i=start; i<Math.min(out.length,start+1200); i++)
-    out[i] += gain * (rand()-.5) * 1.15 * Math.exp(-(i-start)/145);
 }
 function tone(out, start, gain, freq, length, seed = 0) {
   let ph = rng(seed)() * 6.28;
@@ -70,17 +77,17 @@ function tone(out, start, gain, freq, length, seed = 0) {
     out[i] += gain * env * (Math.sin(ph) + 0.15 * Math.sin(2 * ph));
   }
 }
-const LENGTH = { 'game-start': 0.42, 'game-end': 0.5, 'move-check': 0.42, mate: 0.5, promote: 0.42, notify: 0.42, castle: 0.2, illegal: 0.22, tenseconds: 0.36 };
+const LENGTH = { 'move-self': .10, 'move-opponent': .10, 'game-start': 0.42, 'game-end': 0.5, 'move-check': 0.42, mate: 0.5, promote: 0.42, notify: 0.42, castle: 0.2, illegal: 0.22, tenseconds: 0.36 };
 const LEVEL = { 'game-start': 0.6, 'game-end': 0.7, 'move-self': 0.62, 'move-opponent': 0.58, capture: 0.72, castle: 0.62,
   'move-check': 0.66, mate: 0.72, promote: 0.66, illegal: 0.6, notify: 0.58, tenseconds: 0.6 };
 
 function render(kind) {
   const n = Math.floor(RATE * (LENGTH[kind] || 0.15)), x = new Float32Array(n), d3 = Math.floor(RATE * 0.03), at = s => Math.floor(RATE * s);
   switch (kind) {
-    case 'move-self': knock(x,0,1,1,1); break;
-    case 'move-opponent': knock(x,0,1,.96,2); break;
-    case 'capture': knock(x,0,.62,1.42,3); knock(x,at(.033),1,.88,4); break;
-    case 'castle': knock(x,0,1,.95,5); knock(x,at(.092),.87,1.1,6); break;
+    case 'move-self': knock(x,0,1,1,1); knock(x,at(.009),.17,1.12,2); break;
+    case 'move-opponent': knock(x,0,1,.94,1); knock(x,at(.009),.17,1.06,2); break;
+    case 'capture': knock(x,0,.78,1.65,3); knock(x,at(.025),1,.91,4); break;
+    case 'castle': knock(x,0,1,.95,5); knock(x,at(.078),.87,1.1,6); break;
     case 'move-check': knock(x,0,1,1.08,7); knock(x,at(.057),.47,1.65,8); break;
     case 'mate': knock(x,0,.68,1.14,9); knock(x,at(.087),1,.76,10); break;
     case 'promote': knock(x,0,.65,.9,11); knock(x,at(.066),1,1.24,12); break;
@@ -92,7 +99,7 @@ function render(kind) {
     default: [0, 0.12, 0.24].forEach((t, k) => pop(x, at(t), 0.9, 360, 250, 0.022, 20 + k, 1, 0.12)); // tenseconds
   }
   // Lågpass i två steg (rundar av allt vasst), normalisering och mjuka kanter så att inget knäpper.
-  const cutoff = ['move-self','move-opponent','castle','capture','move-check','mate','promote'].includes(kind) ? 4600 : 1900;
+  const cutoff = ['move-self','move-opponent','castle','capture','move-check','mate','promote'].includes(kind) ? 3350 : 1900;
   const a = 1 - Math.exp(-2 * Math.PI * cutoff / RATE);
   for (let pass = 0; pass < 2; pass++) { let y = 0; for (let i = 0; i < n; i++) { y += a * (x[i] - y); x[i] = y; } }
   let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(x[i]));
@@ -165,9 +172,9 @@ export function play(kind, force = false) {
   if (!buf) return;
   const src = ctx.createBufferSource();
   src.buffer = buf;
-  src.playbackRate.value = 1 + (Math.random() - 0.5) * 0.06; // lite olika varje gång
+  src.playbackRate.value = 1 + (Math.random() - 0.5) * (pack === 'builtin' ? .012 : .06);
   const g = ctx.createGain();
-  g.gain.value = 0.88 + Math.random() * 0.12;
+  g.gain.value = pack === 'builtin' ? .95 : .88 + Math.random() * .12;
   src.connect(g); g.connect(master);
   src.start();
 }
